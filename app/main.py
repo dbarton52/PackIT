@@ -1,0 +1,168 @@
+"""PackIT entry point."""
+
+import os
+import sys
+import traceback
+
+
+def _log_dir():
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    d = os.path.join(base, "PackIT")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def main():
+    # A windowed .exe has no console: give print() somewhere harmless to go.
+    if sys.stdout is None or sys.stderr is None:
+        log = open(os.path.join(_log_dir(), "packit.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+    from PySide6.QtCore import QCoreApplication, QSettings, Qt
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from packit import APP_NAME, __version__
+    from packit.ui import theme
+
+    QCoreApplication.setOrganizationName(APP_NAME)
+    QCoreApplication.setApplicationName(APP_NAME)
+    QCoreApplication.setApplicationVersion(__version__)
+    if QSettings(APP_NAME, APP_NAME).value("app/softwareGL", "false") == "true":
+        QCoreApplication.setAttribute(Qt.AA_UseSoftwareOpenGL)
+    QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setPalette(theme.palette())
+    app.setFont(theme.app_font())
+    app.setStyleSheet(theme.style_sheet())
+    app.setWindowIcon(theme.app_icon())
+
+    def hook(t, v, tb):
+        text = "".join(traceback.format_exception(t, v, tb))
+        try:
+            with open(os.path.join(_log_dir(), "packit.log"), "a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        except Exception:
+            pass
+        sys.__stderr__ and sys.__stderr__.write(text)
+        if "--selftest" not in sys.argv:
+            QMessageBox.critical(None, APP_NAME, "Something went wrong, but your layout is still open.\n\n%s\n\n"
+                                 "Details were saved to %s" % (v, os.path.join(_log_dir(), "packit.log")))
+    sys.excepthook = hook
+
+    from packit.ui.main_window import MainWindow
+    selftest = "--selftest" in sys.argv
+    if selftest:
+        # start from the sample, whatever this computer opened last
+        s = QSettings(APP_NAME, APP_NAME)
+        s.setValue("app/started", "false")
+        s.setValue("file/last", "")
+    path = next((a for a in sys.argv[1:] if not a.startswith("-") and os.path.isfile(a)), None)
+    w = MainWindow(path)
+    if selftest:
+        w.resize(1480, 920)
+    w.show()
+    if selftest:
+        _selftest(app, w, sys.argv[sys.argv.index("--selftest") + 1])
+    return app.exec()
+
+
+def _selftest(app, w, out_dir):
+    """Used by the build to check a packaged copy: screenshots, a traced tool, the 3D preview, export."""
+    from PySide6.QtCore import QPointF, Qt, QTimer
+    from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
+
+    log = []
+    os.makedirs(out_dir, exist_ok=True)
+
+    def finish():
+        with open(os.path.join(out_dir, "selftest.txt"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(log))
+        w.dirty = False
+        app.quit()
+
+    def step(fn, delay=400):
+        def run():
+            try:
+                nxt = fn()
+            except Exception:
+                log.append(traceback.format_exc())
+                return finish()
+            if nxt:
+                QTimer.singleShot(delay, step(nxt, delay))
+        return run
+
+    def s1():
+        w.grab().save(os.path.join(out_dir, "plan.png"))
+        log.append("holders %d" % len(w.doc.all_holders()))
+        # trace a tool from a drawn "photo": a dark spanner on white paper
+        img = QImage(900, 420, QImage.Format_RGB888)
+        img.fill(QColor("#f4f2ee"))
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        path.setFillRule(Qt.WindingFill)
+        path.addRoundedRect(150, 175, 560, 60, 30, 30)
+        path.addEllipse(QPointF(150, 205), 85, 85)
+        path.addEllipse(QPointF(730, 205), 70, 70)
+        p.fillPath(path.simplified(), QColor("#25292c"))
+        p.setBrush(QColor("#f4f2ee"))
+        p.setPen(QColor("#f4f2ee"))
+        p.drawRect(90, 185, 75, 40)
+        p.end()
+        photo = os.path.join(out_dir, "spanner.png")
+        img.save(photo)
+        from packit.ui.trace_dialog import TraceDialog
+        dlg = TraceDialog(w, w.doc)
+        dlg.resize(980, 640)
+        dlg.show()
+        dlg.load_path(photo)
+        dlg.length.e.setText("230")
+        dlg.length._done()
+        app.processEvents()
+        dlg.grab().save(os.path.join(out_dir, "trace.png"))
+        if not dlg.entry:
+            raise RuntimeError("tracing found no outline")
+        e = dlg.entry
+        log.append("trace %d points, holder %.0f x %.0f" % (len(e["p"]["pts"]), e["p"]["ow"], e["p"]["od"]))
+        dlg.accept()
+        w._custom_added(e)
+        w.auto_place(e)
+        app.processEvents()
+        log.append("placed traced %s" % (w.sel is not None))
+        w.set_foot(True)
+        app.processEvents()
+        w.grab().save(os.path.join(out_dir, "footprint.png"))
+        w.set_foot(False)
+        w.command("3d")
+        return s2
+
+    waited = [0]
+
+    def s2():
+        from packit.ui import view3d
+        v = w.view3d
+        if not view3d.HAVE_GL or v.view is None:
+            raise RuntimeError("3D preview libraries failed to load: " + view3d.GL_ERROR)
+        if v.pending and waited[0] < 120:
+            waited[0] += 1
+            return s2
+        w.grab().save(os.path.join(out_dir, "3d.png"))
+        log.append("3d parts %d pending %d" % (len(v.parts), len(v.pending)))
+        w.command("plan")
+        from packit import exporter
+        files, warns = exporter.export(w.doc, w.cache, "unique", ["stl", "3mf"], os.path.join(out_dir, "export"))
+        log.append("files %d warnings %d" % (len(files), len(warns)))
+        log.extend(warns)
+        if warns:
+            raise RuntimeError("export warnings")
+        log.append("OK")
+        finish()
+
+    QTimer.singleShot(1500, step(s1))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

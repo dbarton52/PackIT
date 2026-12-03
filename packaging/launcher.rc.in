@@ -1,0 +1,27 @@
+#include <winver.h>
+1 ICON "packit.ico"
+2 ICON "packitfile.ico"
+1 VERSIONINFO
+FILEVERSION @V1@,@V2@,@V3@,0
+PRODUCTVERSION @V1@,@V2@,@V3@,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "PackIT"
+      VALUE "FileDescription", "PackIT tool box insert designer"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "PackIT"
+      VALUE "OriginalFilename", "PackIT.exe"
+      VALUE "ProductName", "PackIT"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

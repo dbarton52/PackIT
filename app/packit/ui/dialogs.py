@@ -1,0 +1,487 @@
+"""Dialogs: box settings, export, keyboard shortcuts, about."""
+
+import copy
+import json
+import os
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
+                               QInputDialog, QLabel, QLayout, QLineEdit, QPushButton, QRadioButton, QVBoxLayout, QWidget)
+
+from .. import __version__
+from .. import exporter as X
+from .. import meshio
+from .. import model as M
+from .theme import app_font
+from .widgets import LenEdit, Seg
+
+
+def _title(text):
+    l = QLabel(text)
+    l.setFont(app_font(13))
+    l.setStyleSheet("font-weight:600")
+    return l
+
+
+def _label(t):
+    l = QLabel(t)
+    l.setObjectName("GroupTitle")
+    l.setContentsMargins(0, 6, 0, 0)
+    return l
+
+
+def _hint(t):
+    l = QLabel(t)
+    l.setObjectName("Hint")
+    l.setWordWrap(True)
+    return l
+
+
+def _foot(dlg, ok_text, ok_cb):
+    foot = QWidget()
+    foot.setObjectName("DialogFoot")
+    foot.setAttribute(Qt.WA_StyledBackground)
+    h = QHBoxLayout(foot)
+    h.setContentsMargins(16, 10, 16, 10)
+    h.addStretch(1)
+    cancel = QPushButton("Cancel")
+    cancel.clicked.connect(dlg.reject)
+    ok = QPushButton(ok_text)
+    ok.setObjectName("Primary")
+    ok.setDefault(True)
+    ok.clicked.connect(ok_cb)
+    h.addWidget(cancel)
+    h.addWidget(ok)
+    return foot, ok
+
+
+def saved_profiles(settings):
+    try:
+        v = json.loads(settings.value("library/profiles", "") or "[]")
+        return [p for p in v if isinstance(p, dict) and p.get("id") and p.get("W")]
+    except Exception:
+        return []
+
+
+def all_profiles(settings):
+    return [dict(p) for p in M.PROFILES] + saved_profiles(settings)
+
+
+NAMES = {"W": "inside width", "D": "inside depth", "H": "inside height", "r": "corner radius", "lid": "lid depth",
+         "t": "plate thickness", "clr": "gap to the walls", "grid": "peg spacing", "riser": "leg height",
+         "bedx": "bed width", "bedy": "bed depth"}
+
+
+class BoxDialog(QDialog):
+    """Box size and shape, the base plate, and how holders mount."""
+
+    def __init__(self, parent, doc, settings):
+        super().__init__(parent)
+        self.setWindowTitle("Box settings")
+        self.setMinimumWidth(600)
+        self.settings = settings
+        self.d = copy.deepcopy(doc.d)          # edited copy; the caller applies it
+        self.unit_doc = doc
+        outer = QVBoxLayout(self)
+        outer.setSizeConstraint(QLayout.SetMinimumSize)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(8)
+        v.addWidget(_title("Box settings"))
+        v.addWidget(_hint("Measure the inside of the box: the floor, and from the floor to the rim. "
+                          "Type 11 3/4, 11.75in or 298mm in any field."))
+
+        v.addWidget(_label("Box"))
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(6)
+        self.profile = QComboBox()
+        self._fill_profiles()
+        self.profile.activated.connect(self._pick_profile)
+        g.addWidget(QLabel("Start from"), 0, 0)
+        g.addWidget(self.profile, 0, 1, 1, 3)
+        self.name = QLineEdit(self.d["box"].get("name", ""))
+        g.addWidget(QLabel("Name"), 1, 0)
+        g.addWidget(self.name, 1, 1, 1, 3)
+        self.f = {}
+        b = self.d["box"]
+        for i, (k, t, tip) in enumerate((("W", "Inside width", "Left to right"), ("D", "Inside depth", "Back to front"),
+                                         ("H", "Inside height", "Floor to the rim, or to the lid's underside"),
+                                         ("r", "Corner radius", "Inside corners of a rectangular box"),
+                                         ("lid", "Lid depth", "Space inside the lid for a second organiser; 0 for none"))):
+            le = LenEdit(doc, b[k])
+            le.setToolTip(tip)
+            self.f[k] = le
+            g.addWidget(QLabel(t), 2 + i // 2, (i % 2) * 2)
+            g.addWidget(le, 2 + i // 2, (i % 2) * 2 + 1)
+        for row in range(g.rowCount()):
+            g.setRowMinimumHeight(row, 32)
+        v.addLayout(g)
+        if b.get("shape"):
+            v.addWidget(_hint("This box has a custom footprint with %d corners. A new width or depth stretches it to "
+                              "match; corner radius only applies to rectangles." % len(b["shape"])))
+
+        v.addWidget(_label("Base plate"))
+        P = self.d["plate"]
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(6)
+        self.mount = Seg([(k, t) for k, t in M.MOUNTS], P["mount"])
+        self.mount.changed.connect(self._mount_changed)
+        v.addWidget(self.mount)
+        self.mount_hint = _hint("")
+        self.mount_hint.setMinimumHeight(34)
+        self.mount_hint.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        v.addWidget(self.mount_hint)
+        for i, (k, t, tip) in enumerate((("t", "Plate thickness", "Solid plate under the holders"),
+                                         ("clr", "Gap to the walls", "Space between the plate and each wall"),
+                                         ("grid", "Peg spacing", "Distance between pegs on the plate"),
+                                         ("riser", "Raise on legs", "Lift the floor plate on short legs; 0 to sit flat"))):
+            le = LenEdit(doc, P[k])
+            le.setToolTip(tip)
+            self.f[k] = le
+            g.addWidget(QLabel(t), i // 2, (i % 2) * 2)
+            g.addWidget(le, i // 2, (i % 2) * 2 + 1)
+        self.round = QCheckBox("Round holder sizes up to whole peg squares")
+        self.round.setChecked(P["roundGrid"])
+        self.clips = QCheckBox("Clip touching holders together")
+        self.clips.setChecked(P["clips"])
+        self.clips.setToolTip("A small dog-bone clip sits flush in a slot across each seam between touching holders")
+        g.addWidget(self.round, 2, 0, 1, 4)
+        g.addWidget(self.clips, 3, 0, 1, 4)
+        v.addLayout(g)
+
+        v.addWidget(_label("Printer"))
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        for i, (k, t) in enumerate((("x", "Bed width"), ("y", "Bed depth"))):
+            le = LenEdit(doc, P["bed"][k])
+            self.f["bed" + k] = le
+            g.addWidget(QLabel(t), 0, i * 2)
+            g.addWidget(le, 0, i * 2 + 1)
+        g.addWidget(QLabel("Tile joints"), 1, 0)
+        self.joint = QComboBox()
+        self.joint.addItem("Dovetail", "dovetail")
+        self.joint.addItem("Plain butt joint", "none")
+        self.joint.setCurrentIndex(0 if P["joint"] == "dovetail" else 1)
+        g.addWidget(self.joint, 1, 1, 1, 3)
+        v.addLayout(g)
+        v.addWidget(_hint("Plates bigger than the bed are split into tiles that lock together."))
+        self.err = QLabel("")
+        self.err.setObjectName("Warn")
+        self.err.hide()
+        v.addWidget(self.err)
+        outer.addWidget(body)
+        foot, ok = _foot(self, "Apply", self._accept)
+        save = QPushButton("Save as my box…")
+        save.setToolTip("Keep these sizes in the Start from list")
+        save.clicked.connect(self._save_profile)
+        foot.layout().insertWidget(0, save)
+        outer.addWidget(foot)
+        self._mount_changed(P["mount"])
+
+    def _fill_profiles(self):
+        self.profile.clear()
+        cur = self.d.get("profile")
+        for p in all_profiles(self.settings):
+            self.profile.addItem(p["name"], p)
+        self.profile.addItem("Custom", None)
+        idx = next((i for i in range(self.profile.count() - 1) if self.profile.itemData(i)["id"] == cur),
+                   self.profile.count() - 1)
+        self.profile.setCurrentIndex(idx)
+
+    def _pick_profile(self, i):
+        p = self.profile.itemData(i)
+        if not p:
+            return
+        self.d["profile"] = p["id"]
+        b = self.d["box"]
+        for k in ("W", "D", "H", "r", "lid"):
+            b[k] = float(p[k])
+            self.f[k].e.setText(M.to_units(self.d, b[k]))
+            self.f[k]._start = self.f[k].e.text()
+        b["shape"] = copy.deepcopy(p.get("shape"))
+        b["name"] = p["name"]
+        self.name.setText(p["name"])
+
+    def _mount_changed(self, m):
+        self._mount = m
+        self.mount_hint.setText({
+            "grid": "Holders drop onto pegs in the plate, so nothing slides, and you can rearrange them later.",
+            "fused": "The plate and holders print as one piece per tile. Strongest, but fixed.",
+            "loose": "No plate. Holders sit on the box floor and clip to each other."}[m])
+        for k in ("t", "grid", "riser"):
+            self.f[k].setEnabled(m != "loose" if k != "grid" else m == "grid")
+        self.round.setEnabled(m == "grid")
+
+    def _values(self):
+        out = {}
+        for k, le in self.f.items():
+            t = le.e.text().strip()
+            v = M.parse_length(self.d, t) if t else 0.0
+            if v is None:
+                raise ValueError("Check the %s: enter a number like 12 or 1/2 in." % NAMES.get(k, k))
+            out[k] = v
+        return out
+
+    def _accept(self):
+        try:
+            v = self._values()
+        except ValueError as e:
+            self.err.setText(str(e))
+            self.err.show()
+            return
+        checks = [(v["W"] >= 60 and v["D"] >= 60, "The box needs to be at least %s each way." % M.with_unit(self.d, 60)),
+                  (v["H"] >= 15, "The box needs to be at least %s tall." % M.with_unit(self.d, 15)),
+                  (2 <= v["grid"] <= 50, "Peg spacing should be between %s and %s." % (
+                      M.with_unit(self.d, 2), M.with_unit(self.d, 50))),
+                  (1.2 <= v["t"] <= 20, "Plate thickness should be between %s and %s." % (
+                      M.with_unit(self.d, 1.2), M.with_unit(self.d, 20))),
+                  (0 <= v["clr"] <= 20, "The wall gap should be under %s." % M.with_unit(self.d, 20)),
+                  (v["bedx"] >= 80 and v["bedy"] >= 80, "The print bed should be at least %s each way." %
+                   M.with_unit(self.d, 80)),
+                  (0 <= v["riser"] <= 150, "Legs should be under %s." % M.with_unit(self.d, 150)),
+                  (0 <= v["lid"] < v["H"], "The lid depth should be less than the box height.")]
+        for ok, msg in checks:
+            if not ok:
+                self.err.setText(msg)
+                self.err.show()
+                return
+        self.result_values = v
+        self.accept()
+
+    def apply_to(self, doc):
+        """Write the dialog's values into doc (called inside the window's undoable change)."""
+        v = self.result_values
+        b, P = doc.box, doc.plate
+        nb = self.d["box"]
+        if nb.get("shape") != b.get("shape"):
+            b["shape"] = copy.deepcopy(nb.get("shape"))
+            if b["shape"]:
+                b["W"], b["D"] = nb["W"], nb["D"]
+        if b.get("shape") and (abs(v["W"] - b["W"]) > .01 or abs(v["D"] - b["D"]) > .01):
+            doc.scale_shape(v["W"], v["D"])
+        b.update(W=round(v["W"], 2), D=round(v["D"], 2), H=round(v["H"], 2), r=round(v["r"], 2), lid=round(v["lid"], 2))
+        b["name"] = self.name.text().strip() or nb.get("name") or "My box"
+        P.update(t=v["t"], clr=v["clr"], grid=v["grid"], riser=v["riser"], mount=self._mount,
+                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(), joint=self.joint.currentData())
+        P["bed"] = {"x": v["bedx"], "y": v["bedy"]}
+        pid = self.d.get("profile")
+        prof = next((p for p in all_profiles(self.settings) if p["id"] == pid), None)
+        match = prof is not None and all(abs(float(prof[k]) - b[k]) < .01 for k in ("W", "D", "H", "r", "lid")) and \
+            (prof.get("shape") or None) == (b.get("shape") or None)
+        doc.d["profile"] = pid if match else "custom"
+        if not b["lid"] and doc.d["surface"] == "lid":
+            doc.d["surface"] = "floor"
+
+    def _save_profile(self):
+        try:
+            v = self._values()
+        except ValueError as e:
+            self.err.setText(str(e))
+            self.err.show()
+            return
+        name, ok = QInputDialog.getText(self, "Save as my box", "Name for this box:",
+                                        text=self.name.text().strip() or "My box")
+        if not ok or not name.strip():
+            return
+        mine = saved_profiles(self.settings)
+        pid = "my-%d" % (max([0] + [int(p["id"][3:]) for p in mine if p["id"][3:].isdigit()]) + 1)
+        mine = [p for p in mine if p["name"] != name.strip()]
+        mine.append({"id": pid, "name": name.strip(), "W": v["W"], "D": v["D"], "H": v["H"], "r": v["r"],
+                     "lid": v["lid"], "shape": copy.deepcopy(self.d["box"].get("shape"))})
+        self.settings.setValue("library/profiles", json.dumps(mine))
+        self.d["profile"] = pid
+        self.name.setText(name.strip())
+        self._fill_profiles()
+
+
+class ExportDialog(QDialog):
+    def __init__(self, parent, doc, settings, has_selection, counts):
+        super().__init__(parent)
+        self.setWindowTitle("Export")
+        self.setMinimumWidth(560)
+        self.doc, self.settings = doc, settings
+        outer = QVBoxLayout(self)
+        outer.setSizeConstraint(QLayout.SetMinimumSize)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(10)
+        v.addWidget(_title("Export for printing"))
+
+        v.addWidget(_label("What to export"))
+        self.scope = QButtonGroup(self)
+        scope_now = settings.value("export/scope", "unique")
+        for key, text in X.SCOPES.items():
+            rb = QRadioButton(text)
+            if key == "unique":
+                rb.setText("%s  (%d files per format)" % (text, counts["unique"]))
+            if key == "selected" and not has_selection:
+                rb.setEnabled(False)
+                rb.setText(text + "  (select a holder first)")
+            rb.setProperty("key", key)
+            rb.setChecked(key == scope_now and rb.isEnabled())
+            self.scope.addButton(rb)
+            v.addWidget(rb)
+        if not self.scope.checkedButton():
+            self.scope.buttons()[0].setChecked(True)
+
+        v.addWidget(_label("Which organisers"))
+        row = QHBoxLayout()
+        self.floor = QCheckBox("Box floor")
+        self.floor.setChecked(settings.value("export/floor", "true") == "true")
+        self.lid = QCheckBox("Lid organiser")
+        self.lid.setChecked(settings.value("export/lid", "true") == "true" and bool(doc.box["lid"]))
+        self.lid.setEnabled(bool(doc.box["lid"]) and bool(doc.holders("lid")))
+        row.addWidget(self.floor)
+        row.addWidget(self.lid)
+        row.addStretch(1)
+        v.addLayout(row)
+
+        v.addWidget(_label("File formats"))
+        g = QGridLayout()
+        g.setHorizontalSpacing(14)
+        self.fmts = {}
+        chosen = (settings.value("export/formats", "3mf") or "3mf").split(",")
+        for i, (k, (name, use)) in enumerate(meshio.FORMATS.items()):
+            cb = QCheckBox(name)
+            cb.setChecked(k in chosen)
+            hint = QLabel(use)
+            hint.setObjectName("Hint")
+            g.addWidget(cb, i, 0)
+            g.addWidget(hint, i, 1)
+            self.fmts[k] = cb
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        v.addWidget(_hint("Parts are exported as print-ready meshes in millimetres, each sitting flat on the bed."))
+        self.csv = QCheckBox("Also write a print list (CSV) with quantities and sizes")
+        self.csv.setChecked(settings.value("export/csv", "true") == "true")
+        v.addWidget(self.csv)
+
+        v.addWidget(_label("Folder"))
+        row = QHBoxLayout()
+        default = settings.value("export/folder", "") or os.path.join(os.path.expanduser("~"), "Documents",
+                                                                       "PackIT exports")
+        self.folder = QLineEdit(default)
+        b = QPushButton("Browse…")
+        b.clicked.connect(self._browse)
+        row.addWidget(self.folder, 1)
+        row.addWidget(b)
+        v.addLayout(row)
+        self.err = QLabel("")
+        self.err.setObjectName("Warn")
+        self.err.hide()
+        v.addWidget(self.err)
+        outer.addWidget(body)
+        foot, self.ok = _foot(self, "Export", self._accept)
+        outer.addWidget(foot)
+
+    def _browse(self):
+        d = QFileDialog.getExistingDirectory(self, "Export to folder", self.folder.text())
+        if d:
+            self.folder.setText(d)
+
+    def _accept(self):
+        fm = [k for k, cb in self.fmts.items() if cb.isChecked()]
+        if not fm:
+            self.err.setText("Pick at least one file format.")
+            self.err.show()
+            return
+        if not self.surfaces():
+            self.err.setText("Pick the box floor, the lid, or both.")
+            self.err.show()
+            return
+        if not self.folder.text().strip():
+            self.err.setText("Choose a folder to export to.")
+            self.err.show()
+            return
+        s = self.settings
+        s.setValue("export/scope", self.result_scope())
+        s.setValue("export/formats", ",".join(fm))
+        s.setValue("export/csv", "true" if self.csv.isChecked() else "false")
+        s.setValue("export/floor", "true" if self.floor.isChecked() else "false")
+        s.setValue("export/lid", "true" if self.lid.isChecked() else "false")
+        s.setValue("export/folder", self.folder.text().strip())
+        self.accept()
+
+    def surfaces(self):
+        out = []
+        if self.floor.isChecked():
+            out.append("floor")
+        if self.lid.isChecked() and self.lid.isEnabled():
+            out.append("lid")
+        return tuple(out)
+
+    def result_scope(self):
+        return self.scope.checkedButton().property("key")
+
+    def result(self):
+        return {"scope": self.result_scope(), "formats": [k for k, cb in self.fmts.items() if cb.isChecked()],
+                "surfaces": self.surfaces(), "folder": self.folder.text().strip(), "csv": self.csv.isChecked()}
+
+
+SHORTCUTS = [
+    ("Ctrl+N", "New layout"), ("Ctrl+O", "Open"), ("Ctrl+S", "Save"), ("Ctrl+Shift+S", "Save as"),
+    ("Ctrl+E", "Export"), ("Ctrl+Z", "Undo"), ("Ctrl+Y", "Redo"), ("Ctrl+D", "Duplicate the selected holder"),
+    ("Delete", "Delete the selected holder, or the selected footprint corner"),
+    ("R", "Rotate the selected holder, or the holder you're dragging"),
+    ("Arrow keys", "Nudge the selected holder one peg (Shift: bigger steps off the grid)"),
+    ("F", "Edit the box footprint"), ("Ctrl+T", "Trace a tool outline"),
+    ("L", "Switch between the box floor and the lid organiser"),
+    ("Esc", "Cancel a drag, leave the footprint editor, or clear the selection"), ("1 / 2", "Plan view / 3D view"),
+    ("Ctrl+0", "Fit the box to the window"), ("Mouse wheel", "Zoom; middle button or Alt+drag pans"),
+]
+
+
+class InfoDialog(QDialog):
+    def __init__(self, parent, title, rows=None, text=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(460)
+        outer = QVBoxLayout(self)
+        outer.setSizeConstraint(QLayout.SetMinimumSize)
+        outer.setContentsMargins(0, 0, 0, 0)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(8)
+        v.addWidget(_title(title))
+        if rows:
+            g = QGridLayout()
+            g.setHorizontalSpacing(18)
+            g.setVerticalSpacing(5)
+            for i, (k, d) in enumerate(rows):
+                a = QLabel(k)
+                a.setStyleSheet("font-weight:600")
+                g.addWidget(a, i, 0)
+                l = QLabel(d)
+                l.setWordWrap(True)
+                g.addWidget(l, i, 1)
+            v.addLayout(g)
+        if text:
+            l = QLabel(text)
+            l.setWordWrap(True)
+            l.setTextFormat(Qt.RichText)
+            l.setOpenExternalLinks(True)
+            v.addWidget(l)
+        outer.addWidget(body)
+        foot, ok = _foot(self, "Close", self.accept)
+        foot.findChildren(QPushButton)[0].hide()
+        outer.addWidget(foot)
+
+
+def about_text():
+    return ("<p><b>PackIT %s</b></p>"
+            "<p>Design 3D-printable holders that pack out any tool box, tool bag or tool chest drawer. "
+            "Set the box and its base plate, drag holders in, and export every part ready to print.</p>"
+            "<p>Holders drop onto a peg grid printed into the base plate, and small clips lock touching "
+            "holders together. Trace a tool from a photo, a DXF drawing or a 3D scan to get a pocket "
+            "shaped like it.</p>"
+            "<p>Built with Python, Qt (PySide6) and Manifold. Layouts are saved as .packit files (plain JSON).</p>"
+            % __version__)

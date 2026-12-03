@@ -1,0 +1,409 @@
+"""The panel on the right: the selected holder's settings, the box and plate
+summary when nothing is selected, or the corner list while editing the footprint."""
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                               QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+
+from .. import model as M
+from .. import poly as PL
+from .theme import C, CAT_COLORS, app_font, icon
+from .widgets import LenEdit, Section
+
+
+class StackBar(QWidget):
+    """Side view of what stands in the box: legs, plate, holder, tool, against the box height."""
+
+    def __init__(self, st, H):
+        super().__init__()
+        self.st, self.H = st, H
+        self.setFixedSize(60, 150)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        st, H = self.st, max(1.0, self.H)
+        tot = max(st["total"], H) * 1.05
+        hh = 146
+        k = hh / tot
+        y = hh + 2
+        p.setPen(QPen(QColor(C["wall2"]), 1.5, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(6, y - H * k, 48, H * k))
+        for key, col, alpha in (("riser", "#7d878d", 1), ("plate", C["plate"], 1), ("h", CAT_COLORS["drivers"], 1),
+                                ("up", C["select"], .55)):
+            v = st[key]
+            if not v:
+                continue
+            c = QColor(col)
+            c.setAlphaF(alpha)
+            p.setPen(QPen(QColor(0, 0, 0, 50), .5))
+            p.setBrush(c)
+            p.drawRect(QRectF(18, y - v * k, 24, v * k))
+            y -= v * k
+        p.setPen(QPen(QColor(C["bad"] if st["total"] > H else C["wall2"]), 1.5))
+        p.drawLine(QPointF(2, hh + 2 - H * k), QPointF(58, hh + 2 - H * k))
+
+
+def shape_icon(pts):
+    pm = QPixmap(92, 64)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    pts = pts or PL.rounded_rect(0, 0, 40, 26, 3)
+    p.setPen(QPen(QColor(C["wall2"]), 1))
+    p.setBrush(QColor(C["plate"]))
+    p.drawPolygon(QPolygonF([QPointF(x + 3, y + 3) for x, y in pts]))
+    p.end()
+    return QIcon(pm)
+
+
+class Inspector(QWidget):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+        self.setObjectName("SideRight")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setFixedWidth(312)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.title = QLabel("")
+        self.title.setObjectName("PanelTitle")
+        outer.addWidget(self.title)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.addWidget(self.scroll, 1)
+
+    # ------------------------------------------------------------ helpers
+    def _body(self):
+        body = QWidget()
+        body.setObjectName("Side")
+        body.setAttribute(Qt.WA_StyledBackground)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(14, 2, 14, 14)
+        lay.setSpacing(2)
+        return body, lay
+
+    def _set(self, body, lay):
+        lay.addStretch(1)
+        old = self.scroll.verticalScrollBar().value()
+        self.scroll.setWidget(body)
+        self.scroll.verticalScrollBar().setValue(old)
+
+    @staticmethod
+    def _hint(text, obj="Hint"):
+        l = QLabel(text)
+        l.setObjectName(obj)
+        l.setWordWrap(True)
+        l.setTextFormat(Qt.RichText)
+        return l
+
+    @staticmethod
+    def _kv(rows):
+        w = QWidget()
+        g = QGridLayout(w)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(4)
+        for i, (k, v) in enumerate(rows):
+            a = QLabel(k)
+            a.setObjectName("Hint")
+            b = QLabel(v)
+            b.setWordWrap(True)
+            g.addWidget(a, i, 0, Qt.AlignTop)
+            g.addWidget(b, i, 1)
+        g.setColumnStretch(1, 1)
+        return w
+
+    @staticmethod
+    def _note(text, bad):
+        l = QLabel(text)
+        l.setWordWrap(True)
+        l.setTextFormat(Qt.RichText)
+        l.setStyleSheet("QLabel{border-radius:5px;padding:8px 10px;%s}" % (
+            "background:#fbe3e3;color:#8e1f23;border:1px solid #efb5b7" if bad else
+            "background:#fdf1d8;color:%s;border:1px solid #ecd197" % C["warnInk"]))
+        return l
+
+    def _buttons(self, specs):
+        w = QWidget()
+        g = QGridLayout(w)
+        g.setContentsMargins(0, 8, 0, 0)
+        g.setSpacing(6)
+        for i, (ic, text, slot, obj) in enumerate(specs):
+            b = QPushButton(icon(ic) if ic else icon("plus"), " " + text)
+            if not ic:
+                b.setIcon(icon("plus"))
+            if obj:
+                b.setObjectName(obj)
+            b.clicked.connect(slot)
+            g.addWidget(b, i // 2, i % 2)
+        return w
+
+    # ------------------------------------------------------------ refresh
+    def refresh(self):
+        host = self.host
+        if host.foot:
+            return self._footprint()
+        h = host.doc.find(host.sel) if host.sel is not None else None
+        if h is None:
+            return self._summary()
+        return self._holder(h)
+
+    def _summary(self):
+        doc = self.host.doc
+        d, b, P = doc.d, doc.box, doc.plate
+        lid = doc.surface == "lid"
+        self.title.setText("Lid organiser" if lid else "Box floor")
+        body, lay = self._body()
+        u = lambda v: M.with_unit(d, v)
+        sec = Section(b.get("name") or "Box", "sum-box")
+        sec.add(None, self._kv([
+            ("Inside", "%s × %s × %s" % (M.to_units(d, b["W"]), M.to_units(d, b["D"]), u(b["H"]))),
+            ("Footprint", ("Custom, %d corners" % len(b["shape"])) if b.get("shape") else "Rectangle, %s corners" % u(b["r"])),
+            ("Lid depth", u(b["lid"]) if b["lid"] else "No lid organiser")]))
+        sec.add(None, self._buttons([("foot", "Edit footprint", lambda: self.host.set_foot(True), None),
+                                     ("box", "Box settings…", lambda: self.host.command("box"), None)]))
+        lay.addWidget(sec)
+        sec = Section("Base plate", "sum-plate")
+        pw, pd = doc.plate_size()
+        rows = [("Plate", "None, holders sit loose" if P["mount"] == "loose" else
+                 "%s × %s × %s" % (M.to_units(d, pw), M.to_units(d, pd), u(P["t"]))),
+                ("Holders", dict(M.MOUNTS)[P["mount"]])]
+        if doc.grid_on():
+            rows.append(("Peg spacing", u(P["grid"])))
+        if P["clips"]:
+            rows.append(("Clips", "%d joining touching holders" % len(doc.clips())))
+        if P["mount"] != "loose":
+            nx, ny, _, _ = doc.tiles()
+            rows.append(("Tiles", "%d on a %s × %s bed" % (nx * ny, M.to_units(d, P["bed"]["x"]), u(P["bed"]["y"]))))
+        if not lid and P["riser"] and P["mount"] != "loose":
+            rows.append(("Raised on legs", u(P["riser"])))
+        hs = doc.holders()
+        area = sum(doc.rect(h)[2] * doc.rect(h)[3] for h in hs)
+        rows.append(("Covered", "%d%%" % round(100 * area / max(1.0, doc.plate_area()))))
+        sec.add(None, self._kv(rows))
+        if doc.grid_on():
+            sec.note("Each holder has sockets underneath that drop onto the plate's pegs. Where two holders "
+                     "touch, a small clip sits flush in a slot across the seam and locks them together.")
+        lay.addWidget(sec)
+        sec = Section("Holders here (%d)" % len(hs), "sum-list")
+        if not hs:
+            sec.note("Nothing here yet. Drag a holder from the left, or double-click one to drop it in "
+                     "the first free spot.")
+        for h in hs:
+            x, y, w, dd = doc.rect(h)
+            bad = not doc.fits(h)
+            over = doc.height_over(h) > 0
+            bt = QPushButton("%s%s    %s×%s" % (h["name"], "  · won't fit" if bad else "  · hits lid" if over else "",
+                                                M.to_units(d, w), M.to_units(d, dd)))
+            bt.setStyleSheet("QPushButton{text-align:left;border:0;background:transparent;padding:3px 4px;%s}"
+                             "QPushButton:hover{background:#ffffff}" % (
+                                 "color:%s;" % C["bad"] if bad else "color:%s;" % C["warnInk"] if over else ""))
+            bt.setCursor(Qt.PointingHandCursor)
+            bt.clicked.connect(lambda _=False, i=h["id"]: self.host.select(i))
+            sec.add(None, bt)
+        lay.addWidget(sec)
+        self._set(body, lay)
+
+    def _holder(self, h):
+        host, doc = self.host, self.host.doc
+        d, P = doc.d, doc.plate
+        self.title.setText("Holder")
+        body, lay = self._body()
+        hid = h["id"]
+
+        def change(fn, check=False):
+            def apply():
+                fn(doc.find(hid))
+            host.mutate(apply)
+            hh = doc.find(hid)
+            if check and hh is not None and not doc.fits(hh):
+                host.say("%s now overlaps something or runs past the plate. It's outlined in red." % hh["name"], True)
+
+        name = QLineEdit(h["name"])
+        name.setStyleSheet("font-size:12pt;font-weight:600;padding:4px 6px")
+        name.editingFinished.connect(lambda: name.text().strip() and name.text().strip() != h["name"] and
+                                     change(lambda x, t=name.text().strip(): x.update(name=t)))
+        lay.addWidget(name)
+        dm = doc.dims(h)
+        x, y, w, dd = doc.rect(h)
+        kind = M.GEO_NAMES.get(h["geo"], "Holder") if h["geo"] == "outline" else (
+            M.LIB[h["key"]]["name"] if h["key"] in M.LIB else M.GEO_NAMES.get(h["geo"], "Holder"))
+        k = "%s · %s × %s" % (kind, M.to_units(d, w), M.with_unit(d, dd))
+        if doc.grid_on() and P["roundGrid"]:
+            g = P["grid"]
+            k += " · %d×%d squares" % (round((w + .5) / g), round((dd + .5) / g))
+        lay.addWidget(self._hint(k))
+        if not doc.fits(h):
+            lay.addWidget(self._note("This holder doesn't fit where it is. Move it, or make it smaller below.", True))
+        over = doc.height_over(h)
+        if over > 0:
+            lay.addWidget(self._note("Tools stand <b>%s</b> above the %s, so the lid won't close. Lower the holder, "
+                                     "shorten what sticks up, or lay the tool flat." %
+                                     (M.with_unit(d, over), "lid" if doc.surface == "lid" else "rim"), False))
+
+        sec = Section("Position", "h-pos")
+        for label, key in (("From left", "x"), ("From back", "y")):
+            le = LenEdit(doc, h[key])
+            le.committed.connect(lambda v, key=key: self._len(v, lambda x, v=v: x.update({key: v}), True, change))
+            sec.add(label, le)
+        if P["clips"]:
+            n = sum(1 for c in doc.clips() if hid in (c["a"], c["b"]))
+            sec.note(("%d clip%s join this holder to its neighbours." % (n, "" if n == 1 else "s")) if n else
+                     "No neighbours touching, so no clips.")
+        lay.addWidget(sec)
+
+        spec = M.PSPEC.get(h["geo"], [])
+        sec = Section("Shape" if h["geo"] == "outline" else "Layout", "h-layout")
+        for key, label, unit, lo, hi, integer in spec:
+            if unit == "mm":
+                le = LenEdit(doc, h["p"].get(key))
+                le.committed.connect(lambda v, key=key, lo=lo, hi=hi: self._len(
+                    v, lambda x, v=v: x["p"].update({key: max(lo, min(hi, v))}), True, change))
+            else:
+                le = LenEdit(doc, h["p"].get(key), unit=unit, integer=True)
+                le.committed.connect(lambda v, key=key, lo=lo, hi=hi: self._int(
+                    v, lambda x, v=v: x["p"].update({key: max(lo, min(hi, int(v)))}), change))
+            sec.add(label, le)
+        if h["geo"] == "outline":
+            sec.note("Traced from %s. Trace the tool again to change the outline." % (h["p"].get("src") or "a photo"))
+            cb = QCheckBox("Finger notch to lift the tool out")
+            cb.setChecked(bool(h["p"].get("notch", True)))
+            cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notch=on)))
+            sec.add(None, cb)
+        if h["geo"] in M.THROUGH_GEOS:
+            cb = QCheckBox("Tools drop through the plate")
+            cb.setToolTip("Cuts matching holes in the base plate so long blades and handles can hang below")
+            cb.setChecked(bool(h.get("through")))
+            cb.toggled.connect(lambda on: change(lambda x: x.update(through=on)))
+            sec.add(None, cb)
+        lay.addWidget(sec)
+
+        sec = Section("Height", "h-height")
+        le = LenEdit(doc, h["h"])
+        le.committed.connect(lambda v: self._len(v, lambda x, v=v: x.update(h=max(6.0, v)), False, change))
+        sec.add("Holder height", le)
+        le = LenEdit(doc, h["up"])
+        le.committed.connect(lambda v: self._len(v, lambda x, v=v: x.update(up=max(0.0, v)), False, change))
+        sec.add("Tool sticks up", le)
+        st = doc.stack(h)
+        H = doc.surface_height()
+        row = QWidget()
+        rh = QHBoxLayout(row)
+        rh.setContentsMargins(0, 4, 0, 0)
+        rh.addWidget(StackBar(st, H))
+        rows = []
+        if st["riser"]:
+            rows.append(("Legs", M.to_units(d, st["riser"])))
+        if st["plate"]:
+            rows.append(("Plate", M.to_units(d, st["plate"])))
+        rows += [("Holder", M.to_units(d, st["h"])), ("Tool above", M.to_units(d, st["up"])),
+                 ("Total", "<b>%s</b>" % M.with_unit(d, st["total"])),
+                 ("Lid depth" if doc.surface == "lid" else "Box height", M.with_unit(d, H))]
+        rh.addWidget(self._kv(rows), 1)
+        sec.add(None, row)
+        lay.addWidget(sec)
+
+        sec = Section("Label", "h-label")
+        lab = QLineEdit(h.get("label", ""))
+        lab.setPlaceholderText("None")
+        lab.setToolTip("Engraved 0.6 mm deep along the holder's front edge")
+        if h["geo"] in ("tubes", "cup"):
+            lab.setToolTip("Shown on the plan only: this holder has no flat top to engrave")
+        lab.editingFinished.connect(lambda: lab.text().strip() != h.get("label", "") and
+                                    change(lambda x, t=lab.text().strip(): x.update(label=t)))
+        sec.add("Engraved text", lab)
+        lay.addWidget(sec)
+        lay.addWidget(self._buttons([
+            ("rotate", "Rotate", lambda: host.command("rotate"), None),
+            ("dup", "Duplicate", lambda: host.command("dup"), None),
+            ("plus", "Save to my holders", lambda: host.command("savepreset"), None),
+            ("del", "Delete", lambda: host.command("delete"), "Danger")]))
+        self._set(body, lay)
+
+    def _len(self, v, setter, check, change):
+        if v is None or v == "bad" or v < 0:
+            self.host.say("Enter a number, for example 30 or 1 1/4 in.", True)
+            self.refresh()
+            return
+        change(setter, check)
+
+    def _int(self, v, setter, change):
+        if v is None or v == "bad":
+            self.host.say("Enter a whole number.", True)
+            self.refresh()
+            return
+        change(setter, True)
+
+    def _footprint(self):
+        host, doc = self.host, self.host.doc
+        d, b = doc.d, doc.box
+        self.title.setText("Box footprint")
+        body, lay = self._body()
+        sec = Section("Start from a shape", "f-presets")
+        grid = QWidget()
+        g = QGridLayout(grid)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setSpacing(6)
+        for i, (name, fn) in enumerate(M.FOOT_PRESETS):
+            bt = QToolButton()
+            bt.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            bt.setText(name)
+            bt.setFixedSize(132, 64)
+            bt.setStyleSheet("QToolButton{background:#ffffff;border:1px solid %s;border-radius:5px;padding:4px}"
+                             "QToolButton:hover{border-color:%s}" % (C["line"], C["accent"]))
+            bt.setIcon(shape_icon(fn(40, 26)))
+            bt.setIconSize(QSize(46, 32))
+            bt.clicked.connect(lambda _=False, fn=fn: host.apply_foot_preset(fn))
+            g.addWidget(bt, i // 2, i % 2)
+        sec.add(None, grid)
+        lay.addWidget(sec)
+        sec = Section("Corners, measured inside the box", "f-corners")
+        pts = doc.edit_points()
+        sel = host.plate.foot_sel
+        tbl = QWidget()
+        tg = QGridLayout(tbl)
+        tg.setContentsMargins(0, 0, 0, 0)
+        tg.setHorizontalSpacing(6)
+        tg.setVerticalSpacing(4)
+        for j, t in enumerate(("", "From left", "From back")):
+            l = QLabel(t)
+            l.setObjectName("Hint")
+            tg.addWidget(l, 0, j)
+        for i, (x, y) in enumerate(pts):
+            l = QLabel("Corner %d" % (i + 1))
+            if sel == i:
+                l.setStyleSheet("font-weight:600;color:%s" % C["accentHi"])
+            tg.addWidget(l, i + 1, 0)
+            for j, v in ((1, x), (2, y)):
+                le = LenEdit(doc, v)
+                le.committed.connect(lambda val, i=i, j=j: host.set_corner(i, j - 1, val))
+                tg.addWidget(le, i + 1, j)
+            x_ = QToolButton()
+            x_.setIcon(icon("x", C["ink3"]))
+            x_.setToolTip("Remove this corner")
+            x_.setEnabled(len(pts) > 3)
+            x_.clicked.connect(lambda _=False, i=i: host.remove_corner(i))
+            tg.addWidget(x_, i + 1, 3)
+        sec.add(None, tbl)
+        sec.note("From the left wall, then from the back wall, in %s. %s" % (
+            "inches" if d["units"] == "in" else "mm",
+            "Corners are sharp on custom shapes; the plate keeps its gap to every wall." if b.get("shape") else
+            "Rectangles use the %s corner radius from Box settings." % M.with_unit(d, b["r"])))
+        sec.note("Drag a corner on the plan to move it. Double-click an edge to add a corner. Select a corner "
+                 "and press Delete to remove it. Hold Shift to keep an edge square.")
+        sec.note("The lid uses the same footprint. Holders that no longer fit turn red so you can move them.")
+        lay.addWidget(sec)
+        done = QPushButton("Done")
+        done.setObjectName("Primary")
+        done.clicked.connect(lambda: host.set_foot(False))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(done)
+        lay.addLayout(row)
+        self._set(body, lay)

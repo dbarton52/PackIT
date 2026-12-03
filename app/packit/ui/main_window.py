@@ -1,0 +1,998 @@
+"""The main window. It owns the document, undo history and file handling, and is
+the 'host' the plan view, library and inspector call into."""
+
+import copy
+import json
+import os
+import traceback
+
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QProgressDialog, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QVBoxLayout,
+                               QWidget)
+
+from .. import APP_NAME
+from .. import exporter as X
+from .. import model as M
+from .. import solids as S
+from .dialogs import SHORTCUTS, BoxDialog, ExportDialog, InfoDialog, about_text, all_profiles
+from .inspector import Inspector
+from .library import LibraryPanel
+from .plate import PlanView
+from .theme import C, app_icon, icon
+from .trace_dialog import TraceDialog
+from .view3d import View3D
+from .widgets import LenEdit, Seg
+
+EXT = ".packit"
+FILE_FILTER = "PackIT layouts (*.packit);;All files (*)"
+IDLE = "Drag a holder from the left into the box. Red means it won't fit there."
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, path=None):
+        super().__init__()
+        self.settings = QSettings(APP_NAME, APP_NAME)
+        self.doc = M.Doc()
+        self.path = None
+        self.sel = None
+        self.foot = False
+        self.dirty = False
+        self.undo_stack, self.redo_stack = [], []
+        self.cache = S.PartCache()
+        self.setWindowIcon(app_icon())
+        self.setMinimumSize(1120, 700)
+
+        self._build_actions()
+        self._build_menus()
+        self._build_toolbar()
+        self._build_body()
+        self._build_status()
+
+        self._later = QTimer(self)
+        self._later.setSingleShot(True)
+        self._later.setInterval(0)
+        self._later.timeout.connect(self._refresh_panels)
+
+        g = self.settings.value("window/geometry")
+        if g is not None:
+            self.restoreGeometry(g)
+        else:
+            self.resize(1480, 920)
+        self._start(path)
+
+    # ================================================================== setup
+    def _act(self, name, text, keys=None, ic=None, tip=None):
+        a = QAction(text, self)
+        if keys:
+            a.setShortcuts([QKeySequence(k) for k in (keys if isinstance(keys, (list, tuple)) else [keys])])
+        if ic:
+            a.setIcon(icon(ic))
+        if tip:
+            a.setToolTip(tip)
+        a.triggered.connect(lambda _=False, n=name: self.command(n))
+        self.addAction(a)
+        self.acts[name] = a
+        return a
+
+    def _build_actions(self):
+        self.acts = {}
+        A = self._act
+        A("new", "&New layout", QKeySequence.New, "new", "New layout (Ctrl+N)")
+        A("open", "&Open…", QKeySequence.Open, "open", "Open (Ctrl+O)")
+        A("save", "&Save", QKeySequence.Save, "save", "Save (Ctrl+S)")
+        A("saveas", "Save &as…", "Ctrl+Shift+S")
+        A("export", "&Export…", "Ctrl+E", "export", "Export for printing (Ctrl+E)")
+        A("exportsel", "Export selected holder…")
+        A("sample", "Open the &sample layout")
+        A("exit", "E&xit", "Alt+F4")
+        A("undo", "&Undo", QKeySequence.Undo, "undo", "Undo (Ctrl+Z)")
+        A("redo", "&Redo", ["Ctrl+Y", "Ctrl+Shift+Z"], "redo", "Redo (Ctrl+Y)")
+        A("dup", "&Duplicate holder", "Ctrl+D", "dup")
+        A("rotate", "R&otate holder 90°", "R", "rotate")
+        A("delete", "De&lete", [QKeySequence.Delete, "Backspace"], "del")
+        A("savepreset", "Save holder to &my holders")
+        A("trace", "&Trace a tool outline…", "Ctrl+T", "trace", "Make a holder shaped like your tool (Ctrl+T)")
+        A("plan", "&Plan view", "1", "plan")
+        A("3d", "&3D preview", "2", "cube")
+        A("surface", "Switch floor / &lid", "L")
+        A("zoomin", "Zoom &in", ["Ctrl++", "Ctrl+="])
+        A("zoomout", "Zoom &out", "Ctrl+-")
+        A("zoomfit", "&Fit box to window", "Ctrl+0")
+        A("box", "&Box settings…", None, "box", "Box size, base plate, pegs and printer")
+        A("foot", "Edit &footprint", "F", "foot", "Reshape the box floor for boxes that aren't rectangles (F)")
+        A("reset", "&Clear this organiser…")
+        A("keys", "&Keyboard shortcuts", "F1")
+        A("about", "&About %s" % APP_NAME)
+        self.acts["foot"].setCheckable(True)
+        self.acts["export"].setIconText("Export…")
+        self.acts["trace"].setIconText("Trace a tool…")
+        self.acts["box"].setIconText("Box settings")
+        self.acts["foot"].setIconText("Footprint")
+
+    def _build_menus(self):
+        mb = self.menuBar()
+        a = self.acts
+        f = mb.addMenu("&File")
+        for k in ("new", "open"):
+            f.addAction(a[k])
+        self.recent_menu = f.addMenu("Open &recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        f.addAction(a["sample"])
+        f.addSeparator()
+        f.addAction(a["save"])
+        f.addAction(a["saveas"])
+        f.addSeparator()
+        f.addAction(a["export"])
+        f.addAction(a["exportsel"])
+        f.addSeparator()
+        f.addAction(a["exit"])
+        e = mb.addMenu("&Edit")
+        for k in ("undo", "redo", None, "dup", "rotate", "delete", None, "trace", "savepreset"):
+            e.addSeparator() if k is None else e.addAction(a[k])
+        v = mb.addMenu("&View")
+        for k in ("plan", "3d", "surface", None, "zoomin", "zoomout", "zoomfit"):
+            v.addSeparator() if k is None else v.addAction(a[k])
+        v.addSeparator()
+        sw = v.addAction("Basic 3D rendering (for older graphics drivers)")
+        sw.setCheckable(True)
+        sw.setChecked(self.settings.value("app/softwareGL", "false") == "true")
+        sw.toggled.connect(self._software_gl)
+        bx = mb.addMenu("&Box")
+        for k in ("box", "foot", None, "reset"):
+            bx.addSeparator() if k is None else bx.addAction(a[k])
+        h = mb.addMenu("&Help")
+        h.addAction(a["keys"])
+        h.addAction(a["about"])
+
+    def _build_toolbar(self):
+        tb = QToolBar("Main")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(16, 16))
+        tb.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self.addToolBar(tb)
+        for k in ("new", "open", "save"):
+            tb.addAction(self.acts[k])
+        tb.addSeparator()
+        tb.addAction(self.acts["undo"])
+        tb.addAction(self.acts["redo"])
+        tb.addSeparator()
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(4, 0, 4, 0)
+        h.setSpacing(6)
+        self.profile = QComboBox()
+        self.profile.setMinimumWidth(210)
+        self.profile.setToolTip("Start from a common box, or one you saved")
+        self.profile.activated.connect(self._pick_profile)
+        h.addWidget(self.profile)
+        lab = QLabel("Inside")
+        lab.setObjectName("Hint")
+        h.addWidget(lab)
+        self.dfields = {}
+        for k, t, tip in (("W", "W", "Inside width, left to right"), ("D", "D", "Inside depth, back to front"),
+                          ("H", "H", "Inside height, floor to rim")):
+            le = LenEdit(self.doc, 0, unit=t)
+            le.setFixedWidth(84)
+            le.e.setToolTip(tip + ". Type 11 3/4, 11.75in or 298mm.")
+            le.committed.connect(lambda v, k=k: self.set_box(k, v))
+            h.addWidget(le)
+            self.dfields[k] = le
+        tb.addWidget(box)
+        for k in ("box", "foot"):
+            tb.addAction(self.acts[k])
+            tb.widgetForAction(self.acts[k]).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tb.addSeparator()
+        self.units = Seg([("mm", "mm"), ("in", "inches")], "mm")
+        self.units.setToolTip("Units for every length. Type either anywhere: 3/4, 0.75in or 19mm.")
+        self.units.setFixedWidth(132)
+        self.units.changed.connect(self.set_units)
+        tb.addWidget(self.units)
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(sp)
+        tb.addAction(self.acts["trace"])
+        tb.widgetForAction(self.acts["trace"]).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tb.addSeparator()
+        tb.addAction(self.acts["export"])
+        eb = tb.widgetForAction(self.acts["export"])
+        eb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        eb.setObjectName("Primary")
+        self.acts["export"].setIcon(icon("export", "#ffffff"))
+        self.toolbar = tb
+
+    def _build_body(self):
+        root = QWidget()
+        root.setObjectName("Root")
+        lay = QHBoxLayout(root)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.library = LibraryPanel(self)
+        lay.addWidget(self.library)
+
+        stage = QWidget()
+        sv = QVBoxLayout(stage)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(0)
+        bar = QWidget()
+        bar.setObjectName("StageBar")
+        bar.setAttribute(Qt.WA_StyledBackground)
+        bh = QHBoxLayout(bar)
+        bh.setContentsMargins(10, 5, 10, 5)
+        bh.setSpacing(10)
+        self.viewseg = Seg([("plan", "Plan"), ("3d", "3D")], "plan")
+        self.viewseg.setFixedWidth(120)
+        self.viewseg.changed.connect(lambda v: self.command(v))
+        bh.addWidget(self.viewseg)
+        self.surfseg = Seg([("floor", "Box floor"), ("lid", "Lid organiser")], "floor")
+        self.surfseg.setFixedWidth(220)
+        self.surfseg.setToolTip("Lay out the floor of the box, or the organiser inside the lid (Tab)")
+        self.surfseg.changed.connect(self.set_surface)
+        bh.addWidget(self.surfseg)
+        self.plateinfo = QLabel()
+        self.plateinfo.setObjectName("Hint")
+        self.plateinfo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bh.addWidget(self.plateinfo, 1)
+        self.snap_label = QLabel("Snap")
+        self.snap_label.setObjectName("Hint")
+        bh.addWidget(self.snap_label)
+        self.snap = QComboBox()
+        self.snap.setToolTip("Without a peg grid, holders snap to this step")
+        bh.addWidget(self.snap)
+        sv.addWidget(bar)
+        self.views = QStackedWidget()
+        self.plate = PlanView(self)
+        self.view3d = View3D(self, self.cache)
+        self.views.addWidget(self.plate)
+        self.views.addWidget(self.view3d)
+        sv.addWidget(self.views, 1)
+        zoom = QWidget(self.plate)
+        zh = QHBoxLayout(zoom)
+        zh.setContentsMargins(0, 0, 0, 0)
+        zh.setSpacing(0)
+        for k, t, tip in (("zoomin", "+", "Zoom in (Ctrl++)"), ("zoomout", "−", "Zoom out (Ctrl+−)"),
+                          ("zoomfit", "Fit", "Fit the box to the window (Ctrl+0)")):
+            b = QToolButton()
+            b.setText(t)
+            b.setToolTip(tip)
+            b.setFixedSize(34 if t == "Fit" else 28, 26)
+            b.setStyleSheet("QToolButton{background:#ffffff;border:1px solid %s;border-radius:0}"
+                            "QToolButton:hover{background:%s}" % (C["line2"], C["shell"]))
+            b.clicked.connect(lambda _=False, k=k: self.command(k))
+            zh.addWidget(b)
+        self.zoombox = zoom
+        self.plate.installEventFilter(self)
+        lay.addWidget(stage, 1)
+
+        self.inspector = Inspector(self)
+        lay.addWidget(self.inspector)
+        self.setCentralWidget(root)
+
+        lib = self.library
+        lib.dragStarted.connect(self._lib_drag)
+        lib.dragMoved.connect(self.plate.external_move)
+        lib.dragDropped.connect(self._lib_drop)
+        lib.dragRotate.connect(self.plate.rotate_external)
+        lib.dragCancelled.connect(self.plate.external_cancel)
+        lib.placeWanted.connect(self.auto_place)
+        lib.customAdded.connect(self._custom_added)
+        lib.customRemoved.connect(self._custom_removed)
+        lib.traceWanted.connect(lambda: self.command("trace"))
+        self.plate.status.connect(self.say)
+        self.plate.cursorMoved.connect(self._cursor)
+        self.plate.footChanged.connect(lambda: self._later.start())
+        self.view3d.status.connect(self.say)
+
+    def _build_status(self):
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        self.msg = QLabel()
+        self.s_cursor = QLabel()
+        self.s_count = QLabel()
+        self.s_cover = QLabel()
+        self.s_unit = QLabel()
+        sb.addWidget(self.msg, 1)
+        for w in (self.s_cursor, self.s_count, self.s_cover, self.s_unit):
+            sb.addPermanentWidget(w)
+        self._msg_timer = QTimer(self)
+        self._msg_timer.setSingleShot(True)
+        self._msg_timer.timeout.connect(lambda: self.say(IDLE))
+
+    def eventFilter(self, obj, ev):
+        if obj is self.plate and ev.type() == ev.Type.Resize:
+            self.zoombox.adjustSize()
+            self.zoombox.move(self.plate.width() - self.zoombox.width() - 14,
+                              self.plate.height() - self.zoombox.height() - 14)
+        return False
+
+    # ================================================================== start, files
+    def _start(self, path):
+        last = self.settings.value("file/last", "")
+        if path and self._load(path, quiet=False):
+            return
+        if not path and last and os.path.exists(last) and self._load(last, quiet=True):
+            return
+        if self.settings.value("app/started", "false") != "true":
+            self.doc = M.sample_doc()
+            self.settings.setValue("app/started", "true")
+        else:
+            self.doc = M.Doc()
+        self._apply_saved_customs()
+        self.path = None
+        self._after_load(dirty=False)
+        self.say(IDLE)
+
+    def _apply_saved_customs(self):
+        try:
+            cs = json.loads(self.settings.value("library/custom", "") or "[]")
+        except Exception:
+            cs = []
+        if isinstance(cs, list):
+            have = {c.get("key") for c in self.doc.d["custom"]}
+            for c in cs:
+                if isinstance(c, dict) and c.get("geo") in M.GEO_NAMES and c.get("key") not in have:
+                    self.doc.d["custom"].append(c)
+
+    def _save_customs(self):
+        self.settings.setValue("library/custom", json.dumps(self.doc.d["custom"]))
+
+    def _load(self, path, quiet=False):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                doc = M.Doc.from_json(fh.read())
+        except Exception as e:
+            if not quiet:
+                QMessageBox.warning(self, "Can't open that file", "%s\n\n%s" % (os.path.basename(path), e))
+            return False
+        self.doc = doc
+        self.path = path
+        self.undo_stack, self.redo_stack = [], []
+        self._apply_saved_customs()
+        self._after_load(dirty=False)
+        self._add_recent(path)
+        self.say("Opened %s." % os.path.basename(path))
+        return True
+
+    def _after_load(self, dirty):
+        self.sel = None
+        self.foot = False
+        self.acts["foot"].setChecked(False)
+        self.dirty = dirty
+        for le in self.dfields.values():
+            le.doc = self.doc
+        self.units.set(self.doc.d["units"])
+        self._fill_snap()
+        self.plate.fit()
+        self.view3d._framed = None
+        self.library.rebuild()
+        self.refresh(panels_now=True)
+
+    def _save(self, path):
+        try:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(self.doc.to_json())
+            os.replace(tmp, path)
+        except Exception as e:
+            QMessageBox.warning(self, "Couldn't save", "%s\n\n%s" % (path, e))
+            return False
+        self.path = path
+        self.dirty = False
+        self._add_recent(path)
+        self.refresh()
+        self.say("Saved %s." % os.path.basename(path))
+        return True
+
+    def _save_as(self):
+        start = self.path or os.path.join(self._docs_dir(), (self.doc.d.get("name") or "insert") + EXT)
+        path, _ = QFileDialog.getSaveFileName(self, "Save layout", start, FILE_FILTER)
+        if not path:
+            return False
+        if not path.lower().endswith(EXT):
+            path += EXT
+        self.doc.d["name"] = os.path.splitext(os.path.basename(path))[0]
+        return self._save(path)
+
+    def _docs_dir(self):
+        d = os.path.join(os.path.expanduser("~"), "Documents")
+        return d if os.path.isdir(d) else os.path.expanduser("~")
+
+    def _recent(self):
+        rec = self.settings.value("file/recent", []) or []
+        return [rec] if isinstance(rec, str) else list(rec)
+
+    def _add_recent(self, path):
+        rec = [p for p in self._recent() if p != path]
+        rec.insert(0, path)
+        self.settings.setValue("file/recent", rec[:8])
+        self.settings.setValue("file/last", path)
+
+    def _fill_recent(self):
+        m = self.recent_menu
+        m.clear()
+        rec = [p for p in self._recent() if os.path.exists(p)]
+        if not rec:
+            a = m.addAction("No recent layouts")
+            a.setEnabled(False)
+            return
+        for i, p in enumerate(rec):
+            a = m.addAction("&%d  %s" % (i + 1, os.path.basename(p)))
+            a.setToolTip(p)
+            a.triggered.connect(lambda _=False, p=p: self._open_path(p))
+        m.addSeparator()
+        m.addAction("Clear the list", lambda: self.settings.setValue("file/recent", []))
+
+    def _open_path(self, path):
+        if self.maybe_save():
+            self._load(path)
+
+    def maybe_save(self):
+        if not self.dirty:
+            return True
+        r = QMessageBox.question(self, APP_NAME, "Save the changes to “%s” first?" % self.doc.d.get("name"),
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if r == QMessageBox.Save:
+            return self._save(self.path) if self.path else self._save_as()
+        return r == QMessageBox.Discard
+
+    def closeEvent(self, e):
+        if not self.maybe_save():
+            e.ignore()
+            return
+        self.settings.setValue("window/geometry", self.saveGeometry())
+        self.settings.setValue("file/last", self.path or "")
+        self.view3d.pool.clear()
+        self.view3d.pool.waitForDone(3000)
+        e.accept()
+
+    # ================================================================== host API
+    def say(self, text, bad=False):
+        self.msg.setText(text)
+        self.msg.setObjectName("Bad" if bad else "")
+        self.msg.style().unpolish(self.msg)
+        self.msg.style().polish(self.msg)
+        if text != IDLE:
+            self._msg_timer.start(9000 if bad else 6000)
+
+    def snap_step(self):
+        v = self.snap.currentData()
+        return float(v) if v else 0.0
+
+    def _fill_snap(self):
+        self.snap.blockSignals(True)
+        self.snap.clear()
+        if self.doc.d["units"] == "in":
+            opts = [(M.IN / 16, "1/16 in"), (M.IN / 8, "1/8 in"), (M.IN / 4, "1/4 in")]
+        else:
+            opts = [(1.0, "1 mm"), (5.0, "5 mm"), (10.0, "10 mm")]
+        for v, t in opts:
+            self.snap.addItem(t, v)
+        self.snap.addItem("Off", 0.0)
+        self.snap.setCurrentIndex(1)
+        self.snap.blockSignals(False)
+
+    def select(self, hid):
+        if hid == self.sel:
+            return
+        self.sel = hid
+        self.plate.update()
+        self.view3d.schedule()
+        self._update_actions()
+        self._later.start()
+
+    def mutate(self, fn):
+        """Run a change to the document as one undoable step. Returns False (and undoes it) if fn raises."""
+        before = (self.doc.snapshot(), self.sel)
+        try:
+            fn()
+        except Exception as e:
+            self.doc.d = before[0]
+            self.say("That didn't work: %s" % e, True)
+            traceback.print_exc()
+            self.refresh()
+            return False
+        self.undo_stack.append(before)
+        if len(self.undo_stack) > 150:
+            self.undo_stack.pop(0)
+        self.redo_stack = []
+        self.dirty = True
+        self.refresh()
+        return True
+
+    def refresh(self, panels_now=False):
+        """Redraw after any change."""
+        doc, d = self.doc, self.doc.d
+        if self.sel is not None and doc.find(self.sel) is None:
+            self.sel = None
+        self.plate.update()
+        self.view3d.schedule()
+        self._update_actions()
+        self._update_status()
+        for k, le in self.dfields.items():
+            le.e.setText(M.to_units(d, d["box"][k]))
+            le._start = le.e.text()
+        self._fill_profiles()
+        lid = bool(d["box"]["lid"])
+        self.surfseg.setEnabled(lid)
+        self.surfseg.set(doc.surface)
+        nx, ny, _, _ = doc.tiles()
+        P = d["plate"]
+        if P["mount"] == "loose":
+            info = "No base plate"
+        else:
+            info = "%d plate tile%s" % (nx * ny, "" if nx * ny == 1 else "s")
+            if doc.grid_on():
+                info += " · pegs every %s" % M.with_unit(d, P["grid"])
+            if P["clips"]:
+                info += " · %d clips" % len(doc.clips())
+        self.plateinfo.setText(info)
+        self.plateinfo.setToolTip(info)
+        grid = doc.grid_on()
+        self.snap.setVisible(not grid)
+        self.snap_label.setVisible(not grid)
+        self.setWindowTitle("%s[*] — %s" % (d.get("name") or "Untitled insert", APP_NAME))
+        self.setWindowModified(self.dirty)
+        if panels_now:
+            self._refresh_panels()
+        else:
+            self._later.start()
+
+    def _fill_profiles(self):
+        cb = self.profile
+        cb.blockSignals(True)
+        cb.clear()
+        cur = self.doc.d.get("profile")
+        idx = -1
+        for i, p in enumerate(all_profiles(self.settings)):
+            cb.addItem(icon("box"), p["name"], p)
+            if p["id"] == cur:
+                idx = i
+        if idx < 0:
+            cb.addItem(icon("foot"), "Custom: %s" % (self.doc.box.get("name") or "my box"), None)
+            idx = cb.count() - 1
+        cb.setCurrentIndex(idx)
+        cb.blockSignals(False)
+
+    def _refresh_panels(self):
+        self.inspector.refresh()
+
+    def _update_actions(self):
+        has = self.doc.find(self.sel) is not None if self.sel is not None else False
+        for k in ("dup", "rotate", "savepreset", "exportsel"):
+            self.acts[k].setEnabled(has and not self.foot)
+        self.acts["delete"].setEnabled(has or self.foot)
+        self.acts["undo"].setEnabled(bool(self.undo_stack))
+        self.acts["redo"].setEnabled(bool(self.redo_stack))
+        self.acts["surface"].setEnabled(bool(self.doc.box["lid"]))
+
+    def _update_status(self):
+        doc, d = self.doc, self.doc.d
+        n = len(doc.all_holders())
+        self.s_count.setText("%d holder%s" % (n, "" if n == 1 else "s"))
+        hs = doc.holders()
+        area = sum(doc.rect(h)[2] * doc.rect(h)[3] for h in hs)
+        where = "Lid" if doc.surface == "lid" else "Floor"
+        txt = "%s: %d%% covered" % (where, round(100 * area / max(1.0, doc.plate_area())))
+        bad = doc.problems()
+        nb = sum(1 for _, why in bad if why == "won't fit")
+        nw = len(bad) - nb
+        if nb:
+            txt += " · %d don't fit" % nb
+        if nw:
+            txt += " · %d hit the lid" % nw
+        self.s_cover.setText(txt)
+        self.s_unit.setText("millimetres" if d["units"] == "mm" else "inches")
+
+    def _cursor(self, xy):
+        if xy is None:
+            self.s_cursor.setText("")
+        else:
+            d = self.doc.d
+            self.s_cursor.setText("X %s  Y %s %s" % (M.to_units(d, xy[0]), M.to_units(d, xy[1]), M.unit_label(d)))
+
+    # -------------------------------------------------- holders
+    def _lib_drag(self, spec):
+        if self.views.currentIndex() != 0:
+            self.command("plan")
+        self.plate.begin_external(spec)
+
+    def _lib_drop(self, gpos):
+        self.plate.external_drop(gpos)
+        self.plate.setFocus()
+
+    def add_holder(self, h):
+        doc = self.doc
+        h = copy.deepcopy(h)
+        h["id"] = doc.next_id()
+        if self.mutate(lambda: doc.holders().append(h)):
+            self.sel = h["id"]
+            self.refresh()
+            self.say("Placed %s. Drag to move, R to turn, Delete to remove." % h["name"])
+
+    def auto_place(self, entry):
+        if self.foot:
+            self.set_foot(False)
+        doc = self.doc
+        h = M.new_holder(doc.next_id(), entry["key"], lib_entry=entry)
+        for rot in (0, 90):
+            h["rot"] = rot
+            spot = doc.first_free(h)
+            if spot:
+                h["x"], h["y"] = spot
+                self.add_holder(h)
+                self.say("Placed %s in the first free spot%s." % (h["name"], ", turned to fit" if rot else ""))
+                return
+        self.say("There's no free spot big enough for %s. Make room or shrink it." % entry["name"], True)
+
+    def _custom_added(self, c):
+        self.mutate(lambda: self.doc.d["custom"].append(c))
+        self._save_customs()
+        self.library.rebuild()
+        self.say("Added %s to My holders. Drag it into the box." % c["name"])
+
+    def _custom_removed(self, i):
+        cs = self.doc.d["custom"]
+        if 0 <= i < len(cs):
+            name = cs[i].get("name")
+            self.mutate(lambda: cs.pop(i))
+            self._save_customs()
+            self.library.rebuild()
+            self.say("Removed %s from My holders. Holders already in the box stay." % name)
+
+    def _duplicate(self, h):
+        doc = self.doc
+        n = copy.deepcopy(h)
+        n["id"] = doc.next_id()
+        x, y, w, d = doc.rect(h)
+        gap = M.PLATE_GAP if doc.grid_on() else 1.0
+        for dx, dy in ((w + gap, 0), (0, d + gap), (-(w + gap), 0), (0, -(d + gap))):
+            nx, ny = doc.snap_xy(x + dx, y + dy, self.snap_step())
+            if doc.fits_at(doc.rect(n, nx, ny), -1):
+                n["x"], n["y"] = nx, ny
+                break
+        else:
+            spot = doc.first_free(n)
+            if not spot:
+                return self.say("There's no free space big enough for a copy of %s." % h["name"], True)
+            n["x"], n["y"] = spot
+        self.add_holder(n)
+        self.say("Duplicated %s." % h["name"])
+
+    def _rotate(self, h):
+        doc = self.doc
+        hid = h["id"]
+        x, y, w, d = doc.rect(h)
+        cx, cy = x + w / 2, y + d / 2
+        t = dict(h, rot=(h.get("rot", 0) + 90) % 360)
+        _, _, w2, d2 = doc.rect(t)
+        cands = [doc.snap_xy(cx - w2 / 2, cy - d2 / 2, self.snap_step()), (x, y)]
+        for nx, ny in cands:
+            if doc.fits_at(doc.rect(t, nx, ny), hid):
+                self.mutate(lambda: doc.find(hid).update(rot=t["rot"], x=nx, y=ny))
+                self.say("Turned %s." % h["name"])
+                return
+        self.say("No room to turn %s here. Move it somewhere clearer first." % h["name"], True)
+
+    # -------------------------------------------------- box and footprint
+    def set_box(self, key, v):
+        doc = self.doc
+        if v is None or v == "bad":
+            self.say("Enter a size like 500, 19 3/4 or 19.75in.", True)
+            self.refresh()
+            return
+        lo = 15 if key == "H" else 60
+        if v < lo or v > 3000:
+            self.say("The box needs to be at least %s %s." % (M.with_unit(doc.d, lo), "tall" if key == "H" else "each way"), True)
+            self.refresh()
+            return
+
+        def apply():
+            b = doc.box
+            if key in ("W", "D") and b.get("shape"):
+                doc.scale_shape(**{key: v})
+            b[key] = round(v, 2)
+            if key == "H" and b["lid"] >= b["H"]:
+                b["lid"] = 0.0
+            doc.d["profile"] = "custom"
+        self.mutate(apply)
+        self._report_fit()
+
+    def _report_fit(self):
+        doc = self.doc
+        bad = sum(1 for s in ("floor", "lid") for h in doc.holders(s) if not doc.fits(h, s))
+        if bad:
+            self.say("%d holder%s no longer fit and are outlined in red. Move or resize them." %
+                     (bad, "" if bad == 1 else "s"), True)
+
+    def _pick_profile(self, i):
+        p = self.profile.itemData(i)
+        if not p:
+            return
+        doc = self.doc
+
+        def apply():
+            b = doc.box
+            for k in ("W", "D", "H", "r", "lid"):
+                b[k] = float(p[k])
+            b["shape"] = copy.deepcopy(p.get("shape"))
+            b["name"] = p["name"]
+            doc.d["profile"] = p["id"]
+            if not b["lid"]:
+                doc.d["surface"] = "floor"
+        self.mutate(apply)
+        self.plate.fit()
+        self.view3d._framed = None
+        self.say("Box set to %s: %s × %s × %s." % (p["name"], M.to_units(doc.d, p["W"]), M.to_units(doc.d, p["D"]),
+                                                   M.with_unit(doc.d, p["H"])))
+        self._report_fit()
+
+    def set_units(self, u):
+        if u == self.doc.d["units"]:
+            return
+        self.doc.d["units"] = u
+        self.dirty = True
+        self._fill_snap()
+        self.library.rebuild()
+        self.refresh(panels_now=True)
+        self.say("Lengths now shown in %s." % ("inches" if u == "in" else "millimetres"))
+
+    def set_surface(self, s):
+        doc = self.doc
+        if s == doc.surface:
+            return
+        if s == "lid" and not doc.box["lid"]:
+            self.surfseg.set("floor")
+            self.say("This box has no lid organiser. Set a lid depth in Box settings to add one.", True)
+            return
+        doc.d["surface"] = s
+        self.sel = None
+        self.view3d._framed = None
+        self.refresh(panels_now=True)
+        self.say("Laying out the lid organiser, seen from above with the lid open." if s == "lid" else
+                 "Laying out the box floor.")
+
+    def set_foot(self, on):
+        if on and self.views.currentIndex() != 0:
+            self.command("plan")
+        self.foot = bool(on)
+        self.acts["foot"].setChecked(self.foot)
+        self.plate.foot_sel = None
+        if on:
+            self.sel = None
+            self.say("Drag a corner to reshape the box floor. Double-click an edge to add a corner. "
+                     "Select a corner and press Delete to remove it.")
+        else:
+            self.say("Footprint saved.")
+        self.refresh(panels_now=True)
+        self.plate.setFocus()
+
+    def remove_corner(self, i):
+        doc = self.doc
+        pts = doc.edit_points()
+        if len(pts) <= 3:
+            return self.say("A footprint needs at least 3 corners.", True)
+
+        def apply():
+            q = doc.edit_points()
+            q.pop(i)
+            doc.set_shape(q)
+            doc.d["profile"] = "custom"
+        if self.mutate(apply):
+            self.plate.foot_sel = None
+            self._report_fit()
+            self._later.start()
+
+    def set_corner(self, i, axis, v):
+        if v is None or v == "bad":
+            self.say("Enter a distance like 120 or 4 3/4 in.", True)
+            self.refresh(panels_now=True)
+            return
+        doc = self.doc
+
+        def apply():
+            q = doc.edit_points()
+            q[i][axis] = v
+            doc.set_shape(q)
+            doc.d["profile"] = "custom"
+        if self.mutate(apply):
+            self.plate.foot_sel = i
+            self._report_fit()
+            self.refresh(panels_now=True)
+
+    def apply_foot_preset(self, fn):
+        doc = self.doc
+
+        def apply():
+            b = doc.box
+            pts = fn(b["W"], b["D"])
+            doc.set_shape([[round(x, 1), round(y, 1)] for x, y in pts] if pts else None)
+            doc.d["profile"] = "custom"
+        if self.mutate(apply):
+            self.plate.foot_sel = None
+            self._later.start()
+            bad = sum(1 for s in ("floor", "lid") for h in doc.holders(s) if not doc.fits(h, s))
+            self.say("%d holder%s no longer fit the new shape and are outlined in red." % (bad, "" if bad == 1 else "s")
+                     if bad else "Footprint changed. Everything still fits.", bool(bad))
+
+    # -------------------------------------------------- commands
+    def command(self, name):
+        doc = self.doc
+        h = doc.find(self.sel) if self.sel is not None else None
+        if name == "new":
+            if self.maybe_save():
+                keep = copy.deepcopy(doc.d["box"]), doc.d.get("profile"), copy.deepcopy(doc.d["plate"]), doc.d["units"]
+                self.doc = M.Doc()
+                self.doc.d["box"], self.doc.d["profile"], self.doc.d["plate"], self.doc.d["units"] = keep
+                self._apply_saved_customs()
+                self.path = None
+                self.undo_stack, self.redo_stack = [], []
+                self._after_load(dirty=False)
+                self.say("New layout for the same box. Pick another box from the list in the toolbar if you need to.")
+        elif name == "open":
+            if self.maybe_save():
+                start = os.path.dirname(self.path) if self.path else self._docs_dir()
+                path, _ = QFileDialog.getOpenFileName(self, "Open layout", start, FILE_FILTER)
+                if path:
+                    self._load(path)
+        elif name == "sample":
+            if self.maybe_save():
+                self.doc = M.sample_doc()
+                self._apply_saved_customs()
+                self.path = None
+                self.undo_stack, self.redo_stack = [], []
+                self._after_load(dirty=False)
+                self.say("The sample layout: a large tool box with a lid organiser.")
+        elif name == "save":
+            self._save(self.path) if self.path else self._save_as()
+        elif name == "saveas":
+            self._save_as()
+        elif name in ("export", "exportsel"):
+            self._export(selected=(name == "exportsel"))
+        elif name == "exit":
+            self.close()
+        elif name in ("undo", "redo"):
+            src, dst = (self.undo_stack, self.redo_stack) if name == "undo" else (self.redo_stack, self.undo_stack)
+            if src:
+                dst.append((self.doc.snapshot(), self.sel))
+                d, s = src.pop()
+                self.doc.d, self.sel = d, s
+                self.dirty = True
+                self.units.set(d["units"])
+                self.plate.foot_sel = None
+                self.refresh(panels_now=True)
+                self.say("Undone." if name == "undo" else "Redone.")
+        elif name == "dup":
+            if h is None:
+                return self.say("Select a holder first.", True)
+            self._duplicate(h)
+        elif name == "rotate":
+            if h is None:
+                return self.say("Select a holder first.", True)
+            self._rotate(h)
+        elif name == "delete":
+            if self.foot:
+                if self.plate.foot_sel is None:
+                    return self.say("Click a corner first, then press Delete to remove it.", True)
+                return self.remove_corner(self.plate.foot_sel)
+            if h is None:
+                return self.say("Select a holder first.", True)
+            hid, nm = h["id"], h["name"]
+            self.mutate(lambda: doc.holders().remove(doc.find(hid)))
+            self.sel = None
+            self.refresh()
+            self.say("Deleted %s. Ctrl+Z brings it back." % nm)
+        elif name == "savepreset":
+            if h is None:
+                return self.say("Select a holder first.", True)
+            e = {"key": "c%d" % (max([0] + [int(c["key"][1:]) for c in doc.d["custom"]
+                                            if c["key"][1:].isdigit()]) + 1),
+                 "cat": h["cat"] if h["cat"] != "filler" else "custom", "name": h["name"], "desc": "",
+                 "geo": h["geo"], "p": copy.deepcopy(h["p"]), "h": h["h"], "up": h["up"],
+                 "through": h.get("through", False), "custom": True}
+            self._custom_added(e)
+        elif name == "trace":
+            dlg = TraceDialog(self, doc)
+            if dlg.exec() and dlg.entry:
+                self._custom_added(dlg.entry)
+                self.say("Added %s to My holders. Drag it into the box, or double-click it to place it." %
+                         dlg.entry["name"])
+        elif name in ("plan", "3d"):
+            if name == "3d" and self.foot:
+                self.set_foot(False)
+            self.views.setCurrentIndex(0 if name == "plan" else 1)
+            self.viewseg.set(name)
+            self.zoombox.setVisible(name == "plan")
+            if name == "plan":
+                self.plate.setFocus()
+        elif name == "surface":
+            self.set_surface("lid" if doc.surface == "floor" else "floor")
+        elif name == "zoomin":
+            self.plate.set_zoom(self.plate.zoom * 1.25)
+        elif name == "zoomout":
+            self.plate.set_zoom(self.plate.zoom / 1.25)
+        elif name == "zoomfit":
+            self.plate.fit()
+        elif name == "foot":
+            self.set_foot(not self.foot)
+        elif name == "box":
+            dlg = BoxDialog(self, doc, self.settings)
+            if dlg.exec():
+                self.mutate(lambda: dlg.apply_to(doc))
+                self.plate.fit()
+                self.view3d._framed = None
+                self.say("Box settings applied.")
+                self._report_fit()
+        elif name == "reset":
+            where = "lid organiser" if doc.surface == "lid" else "box floor"
+            if not doc.holders():
+                return self.say("The %s is already empty." % where)
+            r = QMessageBox.question(self, "Clear the %s" % where, "Remove all %d holders from the %s? "
+                                     "Ctrl+Z brings them back." % (len(doc.holders()), where),
+                                     QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+            if r == QMessageBox.Yes:
+                self.mutate(lambda: doc.holders().clear())
+                self.sel = None
+                self.refresh(panels_now=True)
+        elif name == "keys":
+            InfoDialog(self, "Keyboard shortcuts", rows=SHORTCUTS).exec()
+        elif name == "about":
+            InfoDialog(self, "About %s" % APP_NAME, text=about_text()).exec()
+
+    def _software_gl(self, on):
+        self.settings.setValue("app/softwareGL", "true" if on else "false")
+        QMessageBox.information(self, APP_NAME, "This takes effect the next time PackIT starts.")
+
+    # -------------------------------------------------- export
+    def _export(self, selected=False):
+        doc = self.doc
+        has = self.sel is not None and doc.find(self.sel) is not None
+        if selected and not has:
+            return self.say("Select a holder first.", True)
+        if selected:
+            self.settings.setValue("export/scope", "selected")
+        try:
+            uniq = len(X.plan(doc, "unique"))
+        except Exception:
+            uniq = 0
+        dlg = ExportDialog(self, doc, self.settings, has, {"unique": uniq})
+        if not dlg.exec():
+            return
+        opts = dlg.result()
+        prog = QProgressDialog("Building parts…", "Cancel", 0, 100, self)
+        prog.setWindowTitle("Exporting")
+        prog.setWindowModality(Qt.WindowModal)
+        prog.setMinimumDuration(200)
+
+        def cb(i, n, text):
+            prog.setMaximum(n)
+            prog.setValue(i)
+            prog.setLabelText(text)
+            QApplication.processEvents()
+            return not prog.wasCanceled()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            files, warns = X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
+                                    surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"], progress=cb)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            prog.close()
+            traceback.print_exc()
+            QMessageBox.warning(self, "Export failed", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        prog.close()
+        if not files:
+            self.say("Export cancelled.")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Export finished")
+        box.setIcon(QMessageBox.Information if not warns else QMessageBox.Warning)
+        box.setText("Wrote %d file%s to %s" % (len(files), "" if len(files) == 1 else "s", opts["folder"]))
+        if warns:
+            box.setInformativeText("Check these:\n• " + "\n• ".join(warns[:12]))
+        openb = box.addButton("Open folder", QMessageBox.AcceptRole)
+        box.addButton("Close", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is openb:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(opts["folder"]))

@@ -152,6 +152,17 @@ class BoxDialog(QDialog):
         self.clips.setToolTip("A small dog-bone clip sits flush in a slot across each seam between touching holders")
         g.addWidget(self.round, 2, 0, 1, 4)
         g.addWidget(self.clips, 3, 0, 1, 4)
+        self.gf_side_label = QLabel("Leftover space")
+        self.gf_side = QComboBox()
+        for k, t in M.GF_SIDES:
+            self.gf_side.addItem(t, k)
+        self.gf_side.setCurrentIndex(max(0, self.gf_side.findData(P.get("gfSide", "end"))))
+        self.gf_side.setToolTip("When the box isn't a whole number of 42 mm cells, where the smaller "
+                                "partial cells go")
+        g.addWidget(self.gf_side_label, 4, 0)
+        g.addWidget(self.gf_side, 4, 1, 1, 3)
+        for row in range(g.rowCount()):
+            g.setRowMinimumHeight(row, 32)
         v.addLayout(g)
 
         v.addWidget(_label("Printer"))
@@ -211,11 +222,21 @@ class BoxDialog(QDialog):
         self._mount = m
         self.mount_hint.setText({
             "grid": "Holders drop onto pegs in the plate, so nothing slides, and you can rearrange them later.",
+            "gridfinity": "A standard Gridfinity baseplate: 42 mm cells for any Gridfinity bin. Gaps too small for "
+                          "a whole cell get partial cells (from %d mm) or a solid filler strip." % M.GF_MIN,
             "fused": "The plate and holders print as one piece per tile. Strongest, but fixed.",
             "loose": "No plate. Holders sit on the box floor and clip to each other."}[m])
+        gf = m == "gridfinity"
         for k in ("t", "grid", "riser"):
-            self.f[k].setEnabled(m != "loose" if k != "grid" else m == "grid")
+            self.f[k].setEnabled(m not in ("loose", "gridfinity") if k != "grid" else m == "grid")
         self.round.setEnabled(m == "grid")
+        self.gf_side.setVisible(gf)
+        self.gf_side_label.setVisible(gf)
+        self.joint.setEnabled(not gf)
+        self.joint.setToolTip("Gridfinity plates are cut between cells and simply butt together" if gf else "")
+        if gf and getattr(self, "_was", None) not in (None, "gridfinity"):
+            self.clips.setChecked(False)      # bins sit in their own pockets; clips just get in the way
+        self._was = m
 
     def _values(self):
         out = {}
@@ -257,6 +278,7 @@ class BoxDialog(QDialog):
         """Write the dialog's values into doc (called inside the window's undoable change)."""
         v = self.result_values
         b, P = doc.box, doc.plate
+        before = json.dumps([P, b], sort_keys=True)
         nb = self.d["box"]
         if nb.get("shape") != b.get("shape"):
             b["shape"] = copy.deepcopy(nb.get("shape"))
@@ -267,8 +289,11 @@ class BoxDialog(QDialog):
         b.update(W=round(v["W"], 2), D=round(v["D"], 2), H=round(v["H"], 2), r=round(v["r"], 2), lid=round(v["lid"], 2))
         b["name"] = self.name.text().strip() or nb.get("name") or "My box"
         P.update(t=v["t"], clr=v["clr"], grid=v["grid"], riser=v["riser"], mount=self._mount,
-                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(), joint=self.joint.currentData())
+                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(), joint=self.joint.currentData(),
+                 gfSide=self.gf_side.currentData())
         P["bed"] = {"x": v["bedx"], "y": v["bedy"]}
+        if before != json.dumps([P, b], sort_keys=True):
+            doc.resnap()          # back onto the pegs or cells
         pid = self.d.get("profile")
         prof = next((p for p in all_profiles(self.settings) if p["id"] == pid), None)
         match = prof is not None and all(abs(float(prof[k]) - b[k]) < .01 for k in ("W", "D", "H", "r", "lid")) and \

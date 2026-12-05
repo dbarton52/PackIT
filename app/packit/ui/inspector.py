@@ -172,16 +172,19 @@ class Inspector(QWidget):
         sec = Section("Base plate", "sum-plate")
         pw, pd = doc.plate_size()
         rows = [("Plate", "None, holders sit loose" if P["mount"] == "loose" else
-                 "%s × %s × %s" % (M.to_units(d, pw), M.to_units(d, pd), u(P["t"]))),
+                 "%s × %s × %s" % (M.to_units(d, pw), M.to_units(d, pd), u(M.GF_PLATE_H if doc.gf_on() else P["t"]))),
                 ("Holders", dict(M.MOUNTS)[P["mount"]])]
         if doc.grid_on():
             rows.append(("Peg spacing", u(P["grid"])))
+        if doc.gf_on():
+            full, part = doc.gf_counts()
+            rows.append(("Cells", "%d whole" % full + (", %d partial" % part if part else "")))
         if P["clips"]:
             rows.append(("Clips", "%d joining touching holders" % len(doc.clips())))
         if P["mount"] != "loose":
             nx, ny, _, _ = doc.tiles()
             rows.append(("Tiles", "%d on a %s × %s bed" % (nx * ny, M.to_units(d, P["bed"]["x"]), u(P["bed"]["y"]))))
-        if not lid and P["riser"] and P["mount"] != "loose":
+        if not lid and P["riser"] and P["mount"] not in ("loose", "gridfinity"):
             rows.append(("Raised on legs", u(P["riser"])))
         hs = doc.holders()
         area = sum(doc.rect(h)[2] * doc.rect(h)[3] for h in hs)
@@ -190,6 +193,9 @@ class Inspector(QWidget):
         if doc.grid_on():
             sec.note("Each holder has sockets underneath that drop onto the plate's pegs. Where two holders "
                      "touch, a small clip sits flush in a slot across the seam and locks them together.")
+        if doc.gf_on():
+            sec.note("Any Gridfinity bin drops into the 42 mm cells. Holders from the list get Gridfinity feet and "
+                     "round up to whole cells. Warmer cells are partial: use the sized-to-fit Gridfinity bin there.")
         lay.addWidget(sec)
         sec = Section("Holders here (%d)" % len(hs), "sum-list")
         if not hs:
@@ -238,6 +244,12 @@ class Inspector(QWidget):
         if doc.grid_on() and P["roundGrid"]:
             g = P["grid"]
             k += " · %d×%d squares" % (round((w + .5) / g), round((dd + .5) / g))
+        elif doc.gf_on():
+            cells = doc.gf_cover(doc.rect(h))
+            if h["p"].get("fit"):
+                k += " · sized to fit, %d cell%s" % (len(cells), "" if len(cells) == 1 else "s")
+            elif cells:
+                k += " · %d×%d cells" % (round((w + .5) / M.GF), round((dd + .5) / M.GF))
         lay.addWidget(self._hint(k))
         if not doc.fits(h):
             lay.addWidget(self._note("This holder doesn't fit where it is. Move it, or make it smaller below.", True))
@@ -285,9 +297,28 @@ class Inspector(QWidget):
         lay.addWidget(sec)
 
         sec = Section("Height", "h-height")
-        le = LenEdit(doc, h["h"])
-        le.committed.connect(lambda v: self._len(v, lambda x, v=v: x.update(h=max(6.0, v)), False, change))
-        sec.add("Holder height", le)
+        if h["geo"] == "gfbin":
+            le = LenEdit(doc, h["p"].get("hu", 3), unit="× 7 mm", integer=True)
+            le.setToolTip("Gridfinity height units: 3 for a short bin, 6 for a tall one")
+
+            def set_hu(x, v):
+                x["p"]["hu"] = max(1, min(30, int(v)))
+                x["h"] = M.gf_height(x["p"])
+            le.committed.connect(lambda v: self._int(v, lambda x, v=v: set_hu(x, v), change))
+            sec.add("Height units", le)
+            cb = QCheckBox("Stacking lip on top")
+            cb.setToolTip("Lets another bin stack on this one. Adds %s." % M.with_unit(d, M.GF_LIP))
+            cb.setChecked(bool(h["p"].get("lip", True)))
+
+            def set_lip(x, on):
+                x["p"]["lip"] = on
+                x["h"] = M.gf_height(x["p"])
+            cb.toggled.connect(lambda on: change(lambda x: set_lip(x, on)))
+            sec.add(None, cb)
+        else:
+            le = LenEdit(doc, h["h"])
+            le.committed.connect(lambda v: self._len(v, lambda x, v=v: x.update(h=max(6.0, v)), False, change))
+            sec.add("Holder height", le)
         le = LenEdit(doc, h["up"])
         le.committed.connect(lambda v: self._len(v, lambda x, v=v: x.update(up=max(0.0, v)), False, change))
         sec.add("Tool sticks up", le)
@@ -313,7 +344,7 @@ class Inspector(QWidget):
         lab = QLineEdit(h.get("label", ""))
         lab.setPlaceholderText("None")
         lab.setToolTip("Engraved 0.6 mm deep along the holder's front edge")
-        if h["geo"] in ("tubes", "cup"):
+        if h["geo"] in ("tubes", "cup", "gfbin"):
             lab.setToolTip("Shown on the plan only: this holder has no flat top to engrave")
         lab.editingFinished.connect(lambda: lab.text().strip() != h.get("label", "") and
                                     change(lambda x, t=lab.text().strip(): x.update(label=t)))

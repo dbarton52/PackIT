@@ -524,11 +524,14 @@ class MainWindow(QMainWindow):
             info = "%d plate tile%s" % (nx * ny, "" if nx * ny == 1 else "s")
             if doc.grid_on():
                 info += " · pegs every %s" % M.with_unit(d, P["grid"])
+            if doc.gf_on():
+                full, part = doc.gf_counts()
+                info += " · Gridfinity, %d cells" % full + (" + %d partial" % part if part else "")
             if P["clips"]:
                 info += " · %d clips" % len(doc.clips())
         self.plateinfo.setText(info)
         self.plateinfo.setToolTip(info)
-        grid = doc.grid_on()
+        grid = doc.snap_on()
         self.snap.setVisible(not grid)
         self.snap_label.setVisible(not grid)
         self.setWindowTitle("%s[*] — %s" % (d.get("name") or "Untitled insert", APP_NAME))
@@ -645,7 +648,7 @@ class MainWindow(QMainWindow):
         n = copy.deepcopy(h)
         n["id"] = doc.next_id()
         x, y, w, d = doc.rect(h)
-        gap = M.PLATE_GAP if doc.grid_on() else 1.0
+        gap = M.PLATE_GAP if doc.snap_on() else 1.0
         for dx, dy in ((w + gap, 0), (0, d + gap), (-(w + gap), 0), (0, -(d + gap))):
             nx, ny = doc.snap_xy(x + dx, y + dy, self.snap_step())
             if doc.fits_at(doc.rect(n, nx, ny), -1):

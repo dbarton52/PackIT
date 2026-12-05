@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Gridfinity baseplates. Choose **Gridfinity** under Box settings, Base plate, and PackIT fills the box floor with standard 42 mm Gridfinity cells, so any Gridfinity bin drops in.
+- Boxes that aren't a whole number of cells get partial cells along the leftover edge (from 15 mm wide), or a solid filler strip when the gap is thinner. Choose whether the leftover goes along the right and front, the left and back, or is split between both.
+- Irregular footprints work too: cells that cross a sloped wall or notch are trimmed to fit, and the rounded corners of the box are taken into account.
+- Gridfinity bins in the holder list (1×1 to 3×2) with heights in 7 mm units and an optional stacking lip, plus a sized-to-fit Gridfinity bin for partial cells and odd gaps.
+- Tool holders get Gridfinity feet and round up to whole cells, so they sit in the same plate as your bins.
+- Large Gridfinity plates are split into print-bed tiles along cell lines.
+
 ## 1.0.0
 
 - First release.

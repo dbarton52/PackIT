@@ -31,6 +31,16 @@ Press **F1** for keyboard shortcuts.
 - **Clips.** Where two holders touch, a small dog-bone clip sits flush in a slot across the seam and locks them together. Print the clips from the export with everything else.
 - **Other ways to mount.** In Box settings you can print the holders onto the plate as one piece per tile, or skip the plate and let holders sit loose on the floor, clipped together. You can also raise the floor plate on legs.
 
+### Gridfinity
+
+In **Box settings**, choose **Gridfinity** under Base plate. PackIT fills the floor with standard 42 mm Gridfinity cells, so any Gridfinity bin fits.
+
+- **Boxes that aren't a whole number of cells.** The leftover space becomes a row of partial cells (shown in a warmer colour) when it's at least 15 mm wide, or a solid filler strip when it's thinner. **Leftover space** chooses where it goes: along the right and front, the left and back, or split between both sides.
+- **Irregular boxes.** With a custom footprint, cells that would cross a sloped wall or notch are trimmed to fit, and cells too small to use are left solid.
+- **Bins.** The **Gridfinity bins** group has stock 1×1 to 3×2 bins. Set the height in 7 mm units and turn the stacking lip on or off on the right. Drop the **sized-to-fit Gridfinity bin** onto a partial cell, or any free cells, and it takes their size (up to 3×3 cells of the same size).
+- **Tool holders.** Every holder from the list gets Gridfinity feet and rounds up to whole cells, so tool holders and bins share one plate. Clips are switched off when you choose Gridfinity, since bins sit in their own pockets.
+- **Printing.** The baseplate is an open frame, 4.65 mm tall. Plates bigger than your bed are split into tiles along cell lines.
+
 ### Boxes that aren't rectangles
 
 Click **Footprint** (or press **F**). Drag a corner to move it, double-click an edge to add a corner, and select a corner and press **Delete** to remove it. Hold **Shift** to keep an edge square. You can also start from a shape such as a cut corner, a wheel-well notch or a tapered tray, or type each corner's distance from the left and back walls. The plate follows the shape, and holders that no longer fit turn red.

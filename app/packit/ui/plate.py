@@ -54,6 +54,8 @@ def paint_holder(p, h, dm, alpha=1.0):
     fill.setAlphaF(alpha)
     cut = QColor(C["cut"])
     cav = QColor(C["cavity"])
+    if h["geo"] == "gfbin":
+        cav = fill.darker(135)        # open bins: keep them readable against the dark baseplate cells
     edge = _pen(C["bodyEdge"], 0.8)
     if h["geo"] == "tubes":
         c = QColor(C["cavity"])
@@ -73,7 +75,7 @@ def paint_holder(p, h, dm, alpha=1.0):
         return
     p.setPen(edge)
     p.setBrush(fill)
-    p.drawRoundedRect(QRectF(0, 0, uw, ud), 3 if h["geo"] == "cup" else 4, 3 if h["geo"] == "cup" else 4)
+    p.drawRoundedRect(QRectF(0, 0, uw, ud), 3 if h["geo"] in ("cup", "gfbin") else 4, 3 if h["geo"] in ("cup", "gfbin") else 4)
     if h["geo"] == "block":
         p.setPen(_pen("#8d979c", 0.8))
         k = 8.0
@@ -216,25 +218,33 @@ class PlanView(QWidget):
                 r = min(2.4, P["grid"] * 0.2)
                 for x, y in doc.grid_points():
                     p.drawEllipse(QPointF(x, y), r, r)
-            nx, ny, tw, td = doc.tiles()
+            if doc.gf_on():
+                # Gridfinity pockets: whole cells, and partial cells in a warmer tone
+                p.setPen(_pen(C["gfEdge"], 1))
+                for c in doc.gf_cells():
+                    p.setBrush(QColor(C["gfCell"] if c["full"] else C["gfPart"]))
+                    m = min(2.0, c["w"] * 0.06, c["d"] * 0.06)
+                    p.drawRoundedRect(QRectF(c["x"] + m, c["y"] + m, c["w"] - 2 * m, c["d"] - 2 * m), 3.5, 3.5)
+                p.setPen(Qt.NoPen)
+            xs, ys = doc.tile_seams()
             p.setPen(_pen(C["seam"], 1.2, Qt.DashLine))
-            for i in range(1, nx):
-                p.drawLine(QPointF(i * tw, 0), QPointF(i * tw, pd))
-            for j in range(1, ny):
-                p.drawLine(QPointF(0, j * td), QPointF(pw, j * td))
+            for x in xs[1:-1]:
+                p.drawLine(QPointF(x, 0), QPointF(x, pd))
+            for y in ys[1:-1]:
+                p.drawLine(QPointF(0, y), QPointF(pw, y))
             p.setClipping(False)
         p.restore()
         # tile numbers
         if P["mount"] != "loose" and doc.tile_count() > 1:
-            nx, ny, tw, td = doc.tiles()
+            xs, ys = doc.tile_seams()
             p.setFont(self.font_small)
             col = QColor(C["seam"])
             col.setAlphaF(0.75)
             p.setPen(col)
             k = 1
-            for j in range(ny):
-                for i in range(nx):
-                    tx, ty = i * tw + tw - 8 / s, j * td + td - 8 / s
+            for j in range(len(ys) - 1):
+                for i in range(len(xs) - 1):
+                    tx, ty = xs[i + 1] - 8 / s, ys[j + 1] - 8 / s
                     if PL.contains(plate, tx, ty):
                         q = self.to_screen(tx, ty)
                         t = "Tile %d" % k
@@ -441,7 +451,7 @@ class PlanView(QWidget):
             self.host.set_foot(False)
         e = spec["entry"]
         h = M.new_holder(-1, e["key"], 0, 0, lib_entry=e)
-        self.drag = {"src": "lib", "h": h, "fit": e["key"] == "fit", "ok": None}
+        self.drag = {"src": "lib", "h": h, "fit": e["key"] in ("fit", "gffit"), "ok": None}
         self.update()
 
     def rotate_external(self):
@@ -488,9 +498,12 @@ class PlanView(QWidget):
         if d.get("fit"):
             fr = doc.free_rect_at(x, y)
             if fr:
-                h["p"]["w"], h["p"]["d"] = round(fr[2], 1), round(fr[3], 1)
-                h["p"]["divX"] = max(1, round(fr[2] / 70))
-                h["p"]["divY"] = max(1, round(fr[3] / 70))
+                h["p"]["w"], h["p"]["d"] = round(fr[2], 2), round(fr[3], 2)
+                gfbin = h["geo"] == "gfbin"
+                h["p"]["divX"] = 1 if gfbin else max(1, round(fr[2] / 70))
+                h["p"]["divY"] = 1 if gfbin else max(1, round(fr[3] / 70))
+                if doc.gf_on():
+                    h["p"]["fit"] = True          # keep the exact size instead of whole cells
                 px, py = fr[0], fr[1]
             else:
                 h["p"]["w"], h["p"]["d"] = 60.0, 60.0
@@ -716,8 +729,8 @@ class PlanView(QWidget):
         if h is None:
             return super().keyPressEvent(e)
         if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
-            if doc.grid_on():
-                st = doc.plate["grid"]
+            if doc.snap_on():
+                st = doc.pitch()
             elif doc.d["units"] == "in":
                 st = M.IN / 2 if e.modifiers() & Qt.ShiftModifier else M.IN / 16
             else:

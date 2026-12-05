@@ -1,12 +1,12 @@
 ; PackIT installer (NSIS 3, Modern UI 2)
-; Built by build_windows.sh:  makensis -DVERSION=1.0.0 -DSRCDIR=<staged app> -DOUTFILE=<setup.exe> installer.nsi
+; Built by build_windows.sh:  makensis -DVERSION=1.1.0 -DSRCDIR=<staged app> -DOUTFILE=<setup.exe> installer.nsi
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.0.0"
+  !define VERSION "1.1.0"
 !endif
 !define APPNAME "PackIT"
 !define PUBLISHER "PackIT"

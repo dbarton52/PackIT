@@ -20,11 +20,23 @@ PLATE_GAP = 0.5       # gap between holders sized to the peg grid
 CLIP_GAP = 1.2        # holders closer than this get clips
 CLIP_MIN = 18.0       # shortest shared edge that gets a clip
 
+# Gridfinity (the open standard by Zack Freedman): 42 mm cells, 7 mm height units
+GF = 42.0             # cell pitch
+GF_GAP = 0.5          # a bin is cells * 42 - 0.5
+GF_BASE = 4.75        # height of a bin's feet
+GF_PLATE_H = 4.65     # baseplate height
+GF_UNIT = 7.0         # height unit
+GF_LIP = 4.4          # stacking lip on top of a bin
+GF_MIN = 15.0         # smallest partial cell worth making
+GF_FIT_MAX = 3        # a sized-to-fit Gridfinity bin spans at most this many cells each way
+GF_R = 3.75           # corner radius of bins and holders on a Gridfinity plate
+
 CATS = [
     ("drivers", "Drivers and pens"),
     ("pliers", "Pliers and wrenches"),
     ("bits", "Bits and small parts"),
     ("power", "Power tools and batteries"),
+    ("gridfinity", "Gridfinity bins"),
     ("filler", "Fill and space"),
 ]
 
@@ -58,9 +70,29 @@ LIBRARY = [
      {"w": 60, "d": 60, "divX": 1, "divY": 1}, 50, 0, False),
     ("block", "filler", "Filler block", "Solid spacer, stops sliding", "block",
      {"w": 40, "d": 40}, 20, 0, False),
+    ("gffit", "gridfinity", "Sized-to-fit Gridfinity bin", "Fills the free cells you drop it on, partial cells too",
+     "gfbin", {"w": 41.5, "d": 41.5, "divX": 1, "divY": 1, "hu": 3, "lip": True}, 0, 0, False),
+    ("gf11", "gridfinity", "Gridfinity bin 1×1", "One 42 mm cell", "gfbin",
+     {"w": 41.5, "d": 41.5, "divX": 1, "divY": 1, "hu": 3, "lip": True}, 0, 0, False),
+    ("gf21", "gridfinity", "Gridfinity bin 2×1", "Two cells side by side", "gfbin",
+     {"w": 83.5, "d": 41.5, "divX": 2, "divY": 1, "hu": 3, "lip": True}, 0, 0, False),
+    ("gf22", "gridfinity", "Gridfinity bin 2×2", "Four cells", "gfbin",
+     {"w": 83.5, "d": 83.5, "divX": 2, "divY": 2, "hu": 3, "lip": True}, 0, 0, False),
+    ("gf31", "gridfinity", "Gridfinity bin 3×1", "Long and narrow", "gfbin",
+     {"w": 125.5, "d": 41.5, "divX": 3, "divY": 1, "hu": 3, "lip": True}, 0, 0, False),
+    ("gf32", "gridfinity", "Gridfinity bin 3×2", "Six cells", "gfbin",
+     {"w": 125.5, "d": 83.5, "divX": 1, "divY": 1, "hu": 6, "lip": True}, 0, 0, False),
 ]
-LIB = {e[0]: {"key": e[0], "cat": e[1], "name": e[2], "desc": e[3], "geo": e[4], "p": e[5], "h": e[6],
-              "up": e[7], "through": e[8]} for e in LIBRARY}
+
+
+def gf_height(p):
+    """Height above the feet of a Gridfinity bin of p["hu"] units (plus the stacking lip)."""
+    return round(max(1, int(p.get("hu", 3))) * GF_UNIT - GF_BASE + (GF_LIP if p.get("lip", True) else 0.0), 2)
+
+
+
+LIB = {e[0]: {"key": e[0], "cat": e[1], "name": e[2], "desc": e[3], "geo": e[4], "p": e[5],
+              "h": gf_height(e[5]) if e[4] == "gfbin" else e[6], "up": e[7], "through": e[8]} for e in LIBRARY}
 
 # label, unit ('mm' or ''), min, max, integer
 PSPEC = {
@@ -73,6 +105,7 @@ PSPEC = {
               ("angle", "Tilt", "°", 0, 60, True)],
     "hex": [("cols", "Bits across", "", 1, 40, True), ("rows", "Rows", "", 1, 10, True),
             ("af", "Hex across flats", "mm", 4, 14, False), ("pitch", "Spacing", "mm", 7, 30, False)],
+    "gfbin": [("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
     "cup": [("w", "Width", "mm", 20, 600, False), ("d", "Depth", "mm", 20, 600, False),
             ("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
     "pocket": [("pw", "Pocket width", "mm", 20, 300, False), ("pd", "Pocket length", "mm", 20, 300, False)],
@@ -82,7 +115,7 @@ PSPEC = {
 }
 GEO_NAMES = {"holes": "Round holes", "tubes": "Tube cluster", "slots": "Slots", "hex": "Hex bit strip",
              "cup": "Open cup", "pocket": "Pocket", "cradle": "Lay-flat cradle", "block": "Filler block",
-             "outline": "Traced outline"}
+             "outline": "Traced outline", "gfbin": "Gridfinity bin"}
 THROUGH_GEOS = ("holes", "slots")
 
 PROFILES = [
@@ -103,7 +136,10 @@ FOOT_PRESETS = [
     ("Both front corners", lambda W, D: [[0, 0], [W, 0], [W, D * .75], [W * .9, D], [W * .1, D], [0, D * .75]]),
 ]
 
-MOUNTS = [("grid", "Peg into a grid"), ("fused", "Printed onto the plate"), ("loose", "Loose, no plate")]
+MOUNTS = [("grid", "Peg grid"), ("gridfinity", "Gridfinity"), ("fused", "Printed on the plate"),
+          ("loose", "Loose, no plate")]
+GF_SIDES = [("end", "Along the right and front"), ("split", "Split between both sides"),
+            ("start", "Along the left and back")]
 JOINTS = [("dovetail", "Dovetail"), ("pins", "Butt with pins"), ("none", "Plain butt")]
 
 
@@ -147,7 +183,7 @@ def geom(g, p):
         for j in range(int(p["rows"])):
             for i in range(int(p["cols"])):
                 cuts.append({"t": "h", "x": E + R + i * p["pitch"], "y": E + p["af"] / 2 + j * p["pitch"], "R": R})
-    elif g == "cup":
+    elif g in ("cup", "gfbin"):
         w, d = p["w"], p["d"]
         wall = 1.6
         nx, ny = int(p["divX"]), int(p["divY"])
@@ -255,7 +291,8 @@ def default_doc():
         "app": "PackIT", "format": FORMAT, "name": "Untitled insert", "units": "mm",
         "profile": box.pop("id"), "box": box,
         "plate": {"t": 4.0, "riser": 0.0, "clr": 1.0, "mount": "grid", "grid": 12.0, "roundGrid": True,
-                  "clips": True, "bed": {"x": 256.0, "y": 256.0}, "joint": "dovetail"},
+                  "clips": True, "bed": {"x": 256.0, "y": 256.0}, "joint": "dovetail",
+                  "gfSide": "end"},
         "surfaces": {"floor": [], "lid": []}, "surface": "floor",
         "custom": [],
     }
@@ -278,6 +315,7 @@ class Doc:
     """Wraps the JSON-able document dict with the layout rules."""
 
     def __init__(self, data=None):
+        self._gf_key, self._gf_cache = None, []
         self.d = data or default_doc()
         self._normalize()
 
@@ -376,6 +414,103 @@ class Doc:
     def grid_on(self):
         return self.plate["mount"] == "grid"
 
+    def gf_on(self):
+        return self.plate["mount"] == "gridfinity"
+
+    def snap_on(self):
+        return self.grid_on() or self.gf_on()
+
+    def pitch(self):
+        return GF if self.gf_on() else self.plate["grid"]
+
+    def gf_axis(self, L):
+        """Cell boundaries along one side of the plate: whole 42 mm cells, plus a partial cell
+        for the leftover if it's big enough (otherwise it stays a solid filler strip)."""
+        n = int(math.floor(L / GF + 1e-6))
+        r = L - n * GF
+        side = self.plate.get("gfSide", "end")
+        if r < 0.01:
+            return [k * GF for k in range(n + 1)]
+        if side == "split" and r / 2 >= GF_MIN:
+            return [0.0] + [r / 2 + k * GF for k in range(n + 1)] + [L]
+        if r >= GF_MIN:
+            if side == "start":
+                return [0.0] + [r + k * GF for k in range(n + 1)]
+            return [k * GF for k in range(n + 1)] + [L]
+        o = r / 2 if side == "split" else (r if side == "start" else 0.0)
+        return [o + k * GF for k in range(n + 1)]
+
+    def gf_cells(self):
+        """Baseplate cells: [{"i","j","x","y","w","d","full"}]. Cells that would cross a sloped or
+        notched wall are trimmed to a partial cell, or dropped when less than GF_MIN is left."""
+        if not self.gf_on():
+            return []
+        key = json.dumps([self.box, self.plate["clr"], self.plate.get("gfSide")], sort_keys=True)
+        if key == self._gf_key:
+            return self._gf_cache
+        pw, pd = self.plate_size()
+        xs, ys = self.gf_axis(pw), self.gf_axis(pd)
+        out = []
+        for j in range(len(ys) - 1):
+            for i in range(len(xs) - 1):
+                r = (xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j])
+                if not self.inside(r):
+                    r = self._gf_trim(r)
+                if r:
+                    out.append({"i": i, "j": j, "x": round(r[0], 2), "y": round(r[1], 2), "w": round(r[2], 2),
+                                "d": round(r[3], 2), "full": abs(r[2] - GF) < .01 and abs(r[3] - GF) < .01})
+        self._gf_key, self._gf_cache = key, out
+        return out
+
+    def _gf_trim(self, r, st=0.5):
+        """Shrink a cell that crosses the wall from the side(s) that cross it, as little as
+        possible. None when less than GF_MIN would be left."""
+        x, y, w, d = r
+
+        def mk(hs, vs, a, b):
+            return (x + (a if hs == "L" else 0), y + (b if vs == "T" else 0),
+                    w - (a if hs else 0), d - (b if vs else 0))
+
+        def least(ok, hi):
+            """Smallest step count k in 0..hi with ok(k), assuming ok is monotonic."""
+            lo = 0
+            while lo < hi:
+                m = (lo + hi) // 2
+                if ok(m):
+                    hi = m
+                else:
+                    lo = m + 1
+            return lo
+        best = None
+        for hs in (None, "L", "R"):
+            for vs in (None, "T", "B"):
+                if not hs and not vs:
+                    continue
+                na = int((w - GF_MIN) / st) if hs else 0
+                nb = int((d - GF_MIN) / st) if vs else 0
+                if not self.inside(mk(hs, vs, na * st, nb * st)):
+                    continue
+                n = max(na, nb)
+                k = least(lambda k: self.inside(mk(hs, vs, min(k, na) * st, min(k, nb) * st)), n)
+                a, b = min(k, na), min(k, nb)
+                a = least(lambda i: self.inside(mk(hs, vs, i * st, b * st)), a)
+                b = least(lambda i: self.inside(mk(hs, vs, a * st, i * st)), b)
+                q = mk(hs, vs, a * st, b * st)
+                if best is None or q[2] * q[3] > best[2] * best[3] + 1e-6:
+                    best = q
+        return best
+
+    def gf_counts(self):
+        cells = self.gf_cells()
+        full = sum(1 for c in cells if c["full"])
+        return full, len(cells) - full
+
+    def gf_cover(self, r):
+        """Cells lying under a holder rectangle (whole cells only)."""
+        x, y, w, d = r
+        return [c for c in self.gf_cells() if c["x"] >= x - .3 and c["y"] >= y - .3 and
+                c["x"] + c["w"] <= x + w + .3 and c["y"] + c["d"] <= y + d + .3]
+
     def grid_origin(self):
         g = self.plate["grid"]
         pw, pd = self.plate_size()
@@ -401,7 +536,7 @@ class Doc:
         return pts
 
     def cell_round(self, v):
-        g = self.plate["grid"]
+        g = self.pitch()
         return max(1, math.ceil((v + PLATE_GAP) / g - 1e-6)) * g - PLATE_GAP
 
     def dims(self, h):
@@ -409,7 +544,7 @@ class Doc:
         (where the cutout layout sits inside a grid-rounded body), "g" (geometry)}."""
         g = geom(h["geo"], h["p"])
         w, d = g["w"], g["d"]
-        if self.grid_on() and self.plate["roundGrid"]:
+        if (self.grid_on() and self.plate["roundGrid"]) or (self.gf_on() and not h["p"].get("fit")):
             w, d = self.cell_round(w), self.cell_round(d)
         ox, oy = (w - g["w"]) / 2, (d - g["d"]) / 2
         if h.get("rot", 0) % 180:
@@ -421,6 +556,13 @@ class Doc:
         return (h["x"] if x is None else x, h["y"] if y is None else y, dm["w"], dm["d"])
 
     def snap_xy(self, x, y, step=0.0):
+        if self.gf_on():
+            # snap to the cell lines (trimmed cells along a sloped wall don't move the grid)
+            pw, pd = self.plate_size()
+            q = GF_GAP / 2
+            sx = min(self.gf_axis(pw)[:-1], key=lambda v: abs(v + q - x))
+            sy = min(self.gf_axis(pd)[:-1], key=lambda v: abs(v + q - y))
+            return round(sx + q, 2), round(sy + q, 2)
         if self.grid_on():
             g = self.plate["grid"]
             ox, oy = self.grid_origin()
@@ -431,15 +573,27 @@ class Doc:
         return x, y
 
     def step(self, snap=0.0):
-        return self.plate["grid"] if self.grid_on() else (snap or 1.0)
+        return self.pitch() if self.snap_on() else (snap or 1.0)
 
     # -- fit
-    def inside(self, r):
+    def inside(self, r, rad=None):
+        """True when rectangle r lies on the plate. In Gridfinity mode holders and cells have
+        rounded corners, so a rounded box corner only matters if it reaches the rounding."""
         x, y, w, d = r
         pw, pd = self.plate_size()
         if x < -0.05 or y < -0.05 or x + w > pw + 0.05 or y + d > pd + 0.05:
             return False
-        return PL.rect_inside(self.plate_poly(), x, y, w, d)
+        P = self.plate_poly()
+        if PL.rect_inside(P, x, y, w, d):
+            return True
+        if rad is None:
+            rad = GF_R if self.gf_on() else 0.0
+        if rad <= 0:
+            return False
+        Q = PL.rounded_rect(x + 0.05, y + 0.05, w - 0.1, d - 0.1, rad, 4)
+        if not all(PL.contains(P, px, py) for px, py in Q):
+            return False
+        return not any(PL.contains(Q, px, py) for px, py in P)
 
     @staticmethod
     def overlap(a, b):
@@ -456,8 +610,8 @@ class Doc:
     def stack(self, h, surface=None):
         s = surface or self.surface_of(h)
         P = self.plate
-        riser = 0.0 if s == "lid" else P["riser"]
-        plate = 0.0 if P["mount"] == "loose" else P["t"]
+        riser = 0.0 if s == "lid" or self.gf_on() else P["riser"]
+        plate = 0.0 if P["mount"] == "loose" else (GF_BASE if self.gf_on() else P["t"])
         return {"riser": riser, "plate": plate, "h": h["h"], "up": h["up"], "total": riser + plate + h["h"] + h["up"]}
 
     def height_over(self, h, surface=None):
@@ -508,11 +662,30 @@ class Doc:
         """(cols, rows, tile width, tile depth) of the plate split to fit the print bed."""
         if self.plate["mount"] == "loose":
             return 0, 0, 0.0, 0.0
+        xs, ys = self.tile_seams()
+        nx, ny = len(xs) - 1, len(ys) - 1
+        pw, pd = self.plate_size()
+        return nx, ny, pw / nx, pd / ny
+
+    @staticmethod
+    def _seams(lines, L, maxw):
+        out, prev = [0.0], 0.0
+        for b in [v for v in lines if 0.01 < v < L - 0.01] + [L]:
+            if b - out[-1] > maxw and prev > out[-1]:
+                out.append(prev)
+            prev = b
+        return out + [L]
+
+    def tile_seams(self):
+        """Where the plate is cut into print-bed-sized tiles: (x cuts, y cuts), each from 0 to the
+        plate size. Gridfinity plates are cut between cells."""
         pw, pd = self.plate_size()
         bed = self.plate["bed"]
+        if self.gf_on():
+            return (self._seams(self.gf_axis(pw), pw, bed["x"] - 4), self._seams(self.gf_axis(pd), pd, bed["y"] - 4))
         nx = max(1, math.ceil(pw / (bed["x"] - 4)))
         ny = max(1, math.ceil(pd / (bed["y"] - 4)))
-        return nx, ny, pw / nx, pd / ny
+        return [pw * i / nx for i in range(nx + 1)], [pd * j / ny for j in range(ny + 1)]
 
     def tile_count(self):
         nx, ny, _, _ = self.tiles()
@@ -525,6 +698,8 @@ class Doc:
         obs = [self.rect(o) for o in self.holders() if o["id"] != ignore]
         if any(o[0] < px < o[0] + o[2] and o[1] < py < o[1] + o[3] for o in obs):
             return None
+        if self.gf_on():
+            return self._gf_free(px, py, obs)
         x0, x1 = 0.0, pw
         for o in obs:
             if o[1] < py < o[1] + o[3]:
@@ -555,8 +730,11 @@ class Doc:
             r[2] = x1 - (gap if x1 < pw else 0) - r[0]
             r[3] = y1 - (gap if y1 < pd else 0) - r[1]
             st = 1.0
-        # trim whichever side pokes out of the plate (sloped walls, notches) one step at a
-        # time, keeping the drop point inside, until the rectangle fits
+        return self._trim(tuple(r), px, py, st, 15.0)
+
+    def _trim(self, r, px, py, st, mn):
+        """Trim whichever side of r pokes out of the plate (sloped walls, notches) one step at a
+        time, keeping (px, py) inside, until it fits. None if it gets smaller than mn."""
         P = self.plate_poly()
 
         def outside(q):
@@ -569,8 +747,8 @@ class Doc:
                         n += 1
             return n
         q = list(r)
-        for _ in range(400):
-            if q[2] < 15 or q[3] < 15 or self.inside(tuple(q)):
+        for _ in range(600):
+            if q[2] < mn or q[3] < mn or self.inside(tuple(q)):
                 break
             moves = []
             for m in ((st, 0, -st, 0), (0, 0, -st, 0), (0, st, 0, -st), (0, 0, 0, -st)):
@@ -581,10 +759,56 @@ class Doc:
                 break
             q = min(moves)[2]
         q = tuple(q)
-        return q if q[2] >= 15 and q[3] >= 15 and self.inside(q) else None
+        return q if q[2] >= mn and q[3] >= mn and self.inside(q) else None
+
+    def _gf_free(self, px, py, obs):
+        """The biggest block of free baseplate cells around a point (up to GF_FIT_MAX each way),
+        as a bin rectangle."""
+        cells = {(c["i"], c["j"]): c for c in self.gf_cells()}
+        q = GF_GAP / 2
+
+        def free(c):
+            r = (c["x"] + q, c["y"] + q, c["w"] - GF_GAP, c["d"] - GF_GAP)
+            return not any(self.overlap(r, o) for o in obs)
+        start = next((c for c in cells.values() if c["x"] <= px <= c["x"] + c["w"] and
+                      c["y"] <= py <= c["y"] + c["d"]), None)
+        if start is None or not free(start):
+            return None
+
+        def rect(i0, i1, j0, j1):
+            cs = []
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    c = cells.get((i, j))
+                    # same-size cells only, so a bin on a partial strip stays in that strip
+                    if c is None or not free(c) or abs(c["w"] - start["w"]) > .01 or abs(c["d"] - start["d"]) > .01:
+                        return None
+                    cs.append(c)
+            x0, y0 = min(c["x"] for c in cs), min(c["y"] for c in cs)
+            x1, y1 = max(c["x"] + c["w"] for c in cs), max(c["y"] + c["d"] for c in cs)
+            r = (x0 + q, y0 + q, x1 - x0 - GF_GAP, y1 - y0 - GF_GAP)
+            return r if self.inside(r) else None
+        b = [start["i"], start["i"], start["j"], start["j"]]
+        grown = True
+        while grown:
+            grown = False
+            for k, dv in ((1, 1), (3, 1), (0, -1), (2, -1)):
+                t = list(b)
+                t[k] += dv
+                if t[1] - t[0] >= GF_FIT_MAX or t[3] - t[2] >= GF_FIT_MAX:
+                    continue
+                if rect(*t):
+                    b, grown = t, True
+        return rect(*b)
 
     def first_free(self, h):
         pw, pd = self.plate_size()
+        if self.gf_on():
+            q = GF_GAP / 2
+            for c in sorted(self.gf_cells(), key=lambda c: (c["y"], c["x"])):
+                if self.fits_at(self.rect(h, c["x"] + q, c["y"] + q), -1):
+                    return c["x"] + q, c["y"] + q
+            return None
         if self.grid_on():
             ox, oy = self.grid_origin()
             st, q = self.plate["grid"], PLATE_GAP / 2
@@ -599,6 +823,33 @@ class Doc:
                 x += st
             y += st
         return None
+
+    def resnap(self):
+        """After the plate changes (peg grid or Gridfinity), move every holder onto the nearest
+        cell, or the first free one. Returns how many couldn't be placed."""
+        if not self.snap_on():
+            return 0
+        lost, cur = 0, self.d["surface"]
+        try:
+            for s in ("floor", "lid"):
+                self.d["surface"] = s
+                hs = self.holders(s)
+                for h in hs:
+                    h["x"], h["y"] = self.snap_xy(h["x"], h["y"])
+                for k, h in enumerate(hs):
+                    if self.inside(self.rect(h)) and not any(self.overlap(self.rect(h), self.rect(o)) for o in hs[:k]):
+                        continue
+                    saved = h["x"], h["y"]
+                    h["x"], h["y"] = -1e5, -1e5        # out of the way while we look for room
+                    spot = self.first_free(h)
+                    if spot is None:
+                        h["x"], h["y"] = saved
+                        lost += 1
+                    else:
+                        h["x"], h["y"] = spot
+        finally:
+            self.d["surface"] = cur
+        return lost
 
     def pack_rows(self, rows, surface):
         """Lay holders out row by row on the grid (used for the sample layout)."""

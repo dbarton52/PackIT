@@ -158,6 +158,56 @@ def _selftest(app, w, out_dir):
         log.extend(warns)
         if warns:
             raise RuntimeError("export warnings")
+        return s3
+
+    def s3():
+        # Gridfinity: switch the plate over, add stock bins and a sized-to-fit bin on a partial cell
+        from packit import model as M
+        doc = w.doc
+
+        def go():
+            doc.plate["mount"] = "gridfinity"
+            doc.plate["clips"] = False
+            doc.resnap()
+            del doc.holders()[:]            # a fresh layout: tool holders and stock bins side by side
+            for k in ("drivers", "pliers", "cup", "gf32", "gf21", "gf11", "gf11"):
+                h = M.new_holder(doc.next_id(), k, lib_entry=M.LIB[k])
+                spot = doc.first_free(h)
+                if spot:
+                    h["x"], h["y"] = spot
+                    doc.holders().append(h)
+            part = [c for c in doc.gf_cells() if not c["full"]]
+            for c in part:
+                fr = doc.free_rect_at(c["x"] + c["w"] / 2, c["y"] + c["d"] / 2)
+                if fr:
+                    h = M.new_holder(doc.next_id(), "gffit", lib_entry=M.LIB["gffit"])
+                    h["p"].update(w=round(fr[2], 2), d=round(fr[3], 2), fit=True)
+                    h["x"], h["y"] = fr[0], fr[1]
+                    doc.holders().append(h)
+                    break
+        w.mutate(go)
+        app.processEvents()
+        full, part = doc.gf_counts()
+        log.append("gridfinity cells %d partial %d holders %d" % (full, part, len(doc.holders())))
+        w.grab().save(os.path.join(out_dir, "gf_plan.png"))
+        waited[0] = 0
+        w.command("3d")
+        w.view3d.explode.setChecked(True)
+        return s4
+
+    def s4():
+        v = w.view3d
+        if v.pending and waited[0] < 120:
+            waited[0] += 1
+            return s4
+        w.grab().save(os.path.join(out_dir, "gf_3d.png"))
+        w.command("plan")
+        from packit import exporter
+        files, warns = exporter.export(w.doc, w.cache, "unique", ["stl"], os.path.join(out_dir, "gf_export"))
+        log.append("gridfinity files %d warnings %d" % (len(files), len(warns)))
+        log.extend(warns)
+        if warns:
+            raise RuntimeError("export warnings")
         log.append("OK")
         finish()
 

@@ -15,12 +15,12 @@ C = {
     "accent": "#245a80", "accentHi": "#1b4664", "accentWash": "#dbe7f0",
     "select": "#f2a516", "bad": "#df4549", "warnInk": "#7a5300", "warn": "#c4870e",
     "stage": "#d9dee1",
-    "wall": "#9aa3a9", "wall2": "#848e95", "floor": "#555e64", "plate": "#2d3337", "plateDot": "#454d52",
+    "wall": "#9aa3a9", "wall2": "#848e95", "floor": "#555e64", "plate": "#2d3337", "plateDot": "#454d52", "gfCell": "#3b4247", "gfPart": "#4a4436", "gfEdge": "#5c666c",
     "seam": "#c9d3d9", "cut": "#161a1d", "cavity": "#3a4247", "bodyEdge": "#7c868d", "clip": "#eef2f4",
 }
 CAT_COLORS = {
     "drivers": "#cdd6dc", "pliers": "#d8d2c6", "bits": "#ccd8cd", "power": "#d5cfdc", "filler": "#e2d5bd",
-    "custom": "#e2d5bd", "block": "#a6afb4",
+    "custom": "#e2d5bd", "block": "#a6afb4", "gridfinity": "#c8d4e0",
 }
 KIND_COLORS = {"plate": "#3a4146", "holder": "#cdd6dc", "clip": "#eef2f4", "leg": "#7d878d"}
 

@@ -9,6 +9,11 @@ Holders have matching sockets underneath, so they drop onto the plate and
 can't slide. Where two holders touch, a dog-bone clip sits flush in a pocket
 across the seam and locks them together. Plates bigger than the print bed are
 split into tiles joined with dovetails.
+
+Gridfinity mode swaps the pegs for a standard Gridfinity baseplate: an open
+frame with a pocket per 42 mm cell (partial cells where the container isn't a
+whole number of cells), and holders get matching feet so stock Gridfinity bins
+and PackIT holders share the same plate.
 """
 
 import json
@@ -116,7 +121,40 @@ def dogbone(cx, cy, vertical, grow=0.0):
 
 _text_lock = threading.Lock()
 LABEL_DEPTH = 0.6
-NO_LABEL = ("tubes", "cup")
+NO_LABEL = ("tubes", "cup", "gfbin")
+
+# Gridfinity profiles: (height, inset from the cell outline, corner radius)
+GF_POCKET = ((-1.0, 2.85, 1.15), (0.0, 2.85, 1.15), (0.7, 2.15, 1.85), (2.5, 2.15, 1.85), (4.65, 0.0, 4.0))
+GF_FOOT = ((0.0, 2.95, 0.8), (0.8, 2.15, 1.6), (2.6, 2.15, 1.6), (4.75, 0.0, 3.75))
+GF_BIN_R = 3.75
+
+
+def _hull_levels(x, y, w, d, levels, segs=8):
+    """A convex solid stepped through rounded-rectangle levels (Gridfinity pockets and feet)."""
+    pts = []
+    for z, ins, r in levels:
+        ww, dd = w - 2 * ins, d - 2 * ins
+        if ww <= 0.2 or dd <= 0.2:
+            ww, dd = max(ww, 0.2), max(dd, 0.2)
+        r = max(0.1, min(r, ww / 2 - 0.01, dd / 2 - 0.01))
+        pts += [(px, py, z) for px, py in PL.rounded_rect(x + (w - ww) / 2, y + (d - dd) / 2, ww, dd, r, segs)]
+    return m3d.Manifold.hull_points(pts)
+
+
+def gf_foot(x, y, w, d):
+    return _hull_levels(x, y, w, d, GF_FOOT)
+
+
+def gf_pocket(c):
+    return _hull_levels(c["x"], c["y"], c["w"], c["d"], GF_POCKET)
+
+
+def gf_lip_cut(uw, ud, H):
+    """The inside of a stacking lip, so the next bin's feet drop in."""
+    L = M.GF_LIP
+    lv = ((H - L - 0.01, 2.6, max(0.5, GF_BIN_R - 2.6)), (H - 2.5, 0.7, GF_BIN_R - 0.7),
+          (H - 0.7, 0.7, GF_BIN_R - 0.7), (H + 0.01, 0.0, GF_BIN_R), (H + 1, 0.0, GF_BIN_R))
+    return _hull_levels(0, 0, uw, ud, lv)
 
 
 def text_polygons(text, size, font="Arial"):
@@ -184,10 +222,15 @@ def through_cuts(doc, h):
 
 
 def holder_extras(doc, h, surface):
-    """Things that depend on where a holder sits: sockets and clip pockets, in its placed frame."""
-    dm = doc.dims(h)
+    """Things that depend on where a holder sits, in its placed frame: peg sockets, clip pockets
+    and Gridfinity feet (x, y, w, d), one under each cell the holder covers."""
     x, y, w, d = doc.rect(h)
-    sockets, pockets = [], []
+    sockets, pockets, feet = [], [], []
+    if doc.gf_on():
+        q = M.GF_GAP / 2
+        for c in doc.gf_cover((x, y, w, d)):
+            feet.append((round(c["x"] + q - x, 2), round(c["y"] + q - y, 2),
+                         round(c["w"] - M.GF_GAP, 2), round(c["d"] - M.GF_GAP, 2)))
     if doc.grid_on():
         thr = [cs.bounds() for cs in through_cuts(doc, h)]
         r = peg_r(doc) + PEG_CLEAR
@@ -199,18 +242,19 @@ def holder_extras(doc, h, surface):
     for c in doc.clips(surface):
         if h["id"] in (c["a"], c["b"]):
             pockets.append((round(c["x"] - x, 2), round(c["y"] - y, 2), c["v"]))
-    return sockets, pockets
+    return sockets, pockets, feet
 
 
-def holder_solid(doc, h, sockets=(), pockets=()):
-    """A holder in its placed frame (plan coordinates, rotation applied), bottom at z=0."""
+def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
+    """A holder in its placed frame (plan coordinates, rotation applied), bottom at z=0.
+    With Gridfinity feet the body starts GF_BASE up, on top of the feet."""
     dm = doc.dims(h)
     g, uw, ud, ox, oy = dm["g"], dm["uw"], dm["ud"], dm["ox"], dm["oy"]
     H = float(h["h"])
     fl = socket_floor(doc) if sockets else FLOOR
     fl = min(fl, H - 1.0)
-    body_cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, 2.0, 6))
     geo, p = h["geo"], h["p"]
+    body_cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, GF_BIN_R if geo == "gfbin" or doc.gf_on() else 2.0, 6))
     if geo == "tubes":
         base_h = min(H, max(fl, 2.0))
         body = prism(body_cs, 0, base_h)
@@ -222,7 +266,7 @@ def holder_solid(doc, h, sockets=(), pockets=()):
     else:
         solid = prism(body_cs, 0, H)
         cuts = []
-        if geo == "cup":
+        if geo in ("cup", "gfbin"):
             cuts += [prism(cs_poly(PL.rounded_rect(c["x"] + ox, c["y"] + oy, c["w"], c["h"], 1.5, 4)), fl, H + 1)
                      for c in g["divs"]]
         elif geo != "block":
@@ -241,6 +285,8 @@ def holder_solid(doc, h, sockets=(), pockets=()):
                 if c.get("notch"):
                     z0 = max(z0, H - depth)
                 cuts.append(prism(cs, z0, H + 1))
+        if geo == "gfbin" and p.get("lip", True) and H > M.GF_LIP + fl + 1:
+            cuts.append(gf_lip_cut(uw, ud, H))
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
@@ -266,6 +312,12 @@ def holder_solid(doc, h, sockets=(), pockets=()):
     ex = union(extra)
     if ex is not None:
         solid = solid - ex
+    if feet:
+        ft = union([gf_foot(*f) for f in feet])
+        thr = [cs.translate((-h["x"], -h["y"])) for cs in through_cuts(doc, h)]
+        if thr:
+            ft = ft - prism(union_cs(thr), -1, M.GF_BASE + 0.02)
+        solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
     return solid
 
 
@@ -282,15 +334,16 @@ def leg_solid(doc, height):
 
 # ------------------------------------------------------------------ plate
 def leg_points(doc):
-    if doc.plate["riser"] <= 0 or doc.plate["mount"] == "loose":
+    if doc.plate["riser"] <= 0 or doc.plate["mount"] in ("loose", "gridfinity"):
         return []
     P = doc.plate_poly()
-    nx, ny, tw, td = doc.tiles()
+    xs, ys = doc.tile_seams()
     pts = []
     m = LEG / 2 + 8
-    for i in range(nx):
-        for j in range(ny):
-            x0, y0 = i * tw, j * td
+    for i in range(len(xs) - 1):
+        for j in range(len(ys) - 1):
+            x0, y0 = xs[i], ys[j]
+            tw, td = xs[i + 1] - x0, ys[j + 1] - y0
             kx = max(1, round((tw - 2 * m) / 110))
             ky = max(1, round((td - 2 * m) / 110))
             for a in range(kx + 1):
@@ -304,12 +357,14 @@ def leg_points(doc):
 def plate_solid(doc, surface, holders=None):
     """The whole base plate for one surface in plan coordinates, bottom at z=0 (not split)."""
     P = doc.plate_poly()
-    t = doc.plate["t"]
     cs = cs_poly(P)
     if cs.area() < 1e-6:
         cs = cs_poly(P[::-1])
-    solid = prism(cs, 0, t)
     holders = doc.holders(surface) if holders is None else holders
+    if doc.gf_on():
+        return gf_plate_solid(doc, cs, holders)
+    t = doc.plate["t"]
+    solid = prism(cs, 0, t)
     if doc.grid_on():
         r = peg_r(doc)
         pegs = [prism(cs_circle(x, y, r), t - 0.01, t + PEG_H) for x, y in doc.grid_points()]
@@ -332,6 +387,19 @@ def plate_solid(doc, surface, holders=None):
     return solid
 
 
+def gf_plate_solid(doc, cs, holders):
+    """A Gridfinity baseplate: an open frame with a pocket for every cell. Strips too thin
+    for a cell stay solid, as filler against the wall."""
+    solid = prism(cs, 0, M.GF_PLATE_H)
+    pockets = union([gf_pocket(c) for c in doc.gf_cells()])
+    if pockets is not None:
+        solid = solid - pockets
+    thr = union_cs([c for h in holders for c in through_cuts(doc, h)])
+    if not thr.is_empty():
+        solid = solid - prism(thr, -1, M.GF_PLATE_H + 1)
+    return solid
+
+
 def _dove_cs(sx, sy, vertical, grow=0.0):
     n, wd, dp = DOVE
     n, wd = n / 2 + grow, wd / 2 + grow
@@ -346,29 +414,33 @@ def _dove_cs(sx, sy, vertical, grow=0.0):
 def tile_solids(doc, surface):
     """Split the plate into bed-sized tiles. Returns [(name, solid in plan coordinates, (x0, y0))]."""
     whole = plate_solid(doc, surface)
-    nx, ny, tw, td = doc.tiles()
+    xs, ys = doc.tile_seams()
+    nx, ny = len(xs) - 1, len(ys) - 1
     P = doc.plate_poly()
-    top = doc.plate["t"] + PEG_H + 2
+    top = max(doc.plate["t"] + PEG_H, M.GF_PLATE_H) + 2
     big = 1e4
-    joint = doc.plate["joint"] == "dovetail"
+    # Gridfinity tiles are cut between cells and butt together: the bins hold them in line
+    joint = doc.plate["joint"] == "dovetail" and not doc.gf_on()
     tabs_into = {}           # tile index -> [tab prisms owned by its neighbour, to cut away]
     tabs_own = {}
     if joint:
         for i in range(1, nx):
-            sx = i * tw
+            sx = xs[i]
             for j in range(ny):
+                td = ys[j + 1] - ys[j]
                 k = max(1, round(td / 80))
                 for q in range(k):
-                    sy = j * td + td * (q + 0.5) / k
+                    sy = ys[j] + td * (q + 0.5) / k
                     if all(PL.contains(P, px, py) for px, py in ((sx - 2, sy - 8), (sx + 8, sy - 8), (sx + 8, sy + 8), (sx - 2, sy + 8))):
                         tabs_own.setdefault((i - 1, j), []).append(prism(_dove_cs(sx, sy, True), -1, top))
                         tabs_into.setdefault((i, j), []).append(prism(_dove_cs(sx, sy, True, DOVE_CLEAR), -1, top))
         for j in range(1, ny):
-            sy = j * td
+            sy = ys[j]
             for i in range(nx):
+                tw = xs[i + 1] - xs[i]
                 k = max(1, round(tw / 80))
                 for q in range(k):
-                    sx = i * tw + tw * (q + 0.5) / k
+                    sx = xs[i] + tw * (q + 0.5) / k
                     if all(PL.contains(P, px, py) for px, py in ((sx - 8, sy - 2), (sx + 8, sy - 2), (sx + 8, sy + 8), (sx - 8, sy + 8))):
                         tabs_own.setdefault((i, j - 1), []).append(prism(_dove_cs(sx, sy, False), -1, top))
                         tabs_into.setdefault((i, j), []).append(prism(_dove_cs(sx, sy, False, DOVE_CLEAR), -1, top))
@@ -376,10 +448,10 @@ def tile_solids(doc, surface):
     n = 0
     for j in range(ny):
         for i in range(nx):
-            x0 = -big if i == 0 else i * tw
-            x1 = big if i == nx - 1 else (i + 1) * tw
-            y0 = -big if j == 0 else j * td
-            y1 = big if j == ny - 1 else (j + 1) * td
+            x0 = -big if i == 0 else xs[i]
+            x1 = big if i == nx - 1 else xs[i + 1]
+            y0 = -big if j == 0 else ys[j]
+            y1 = big if j == ny - 1 else ys[j + 1]
             box = prism(cs_poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]), -2, top + 50)
             region = union([box] + tabs_own.get((i, j), []))
             cut = union(tabs_into.get((i, j), []))
@@ -389,7 +461,7 @@ def tile_solids(doc, surface):
             if piece.is_empty() or piece.volume() < 1:
                 continue
             n += 1
-            out.append(("Tile %d" % n, piece, (i * tw, j * td)))
+            out.append(("Tile %d" % n, piece, (xs[i], ys[j])))
     return out
 
 
@@ -417,9 +489,11 @@ def parts_for(doc, surfaces=("floor", "lid"), whole_plate=False):
             continue
         pre = "Lid " if s == "lid" else ""
         holders = list(doc.holders(s))
-        riser = P["riser"] if s == "floor" and P["mount"] != "loose" else 0.0
+        gf = doc.gf_on()
+        riser = P["riser"] if s == "floor" and P["mount"] not in ("loose", "gridfinity") else 0.0
         z_plate = riser
-        z_h = riser + (0.0 if P["mount"] == "loose" else P["t"])
+        # Gridfinity holders carry their own feet, which sit in the plate's pockets from z=0
+        z_h = 0.0 if gf else riser + (0.0 if P["mount"] == "loose" else P["t"])
         if P["mount"] != "loose":
             hkey = _key([(h["geo"], h["p"], h["h"], h["x"], h["y"], h.get("rot"), h.get("through")) for h in holders])
             if whole_plate:
@@ -445,12 +519,14 @@ def parts_for(doc, surfaces=("floor", "lid"), whole_plate=False):
         if P["mount"] == "fused":
             continue
         for h in holders:
-            sockets, pockets = holder_extras(doc, h, s)
+            sockets, pockets, feet = holder_extras(doc, h, s)
             dm = doc.dims(h)
             key = _key("holder", h["geo"], h["p"], h["h"], h.get("rot", 0) % 180, h.get("through"), sockets, pockets,
-                       P["grid"], P["roundGrid"] and doc.grid_on(), h.get("label"))
+                       feet, P["grid"], P["roundGrid"] and doc.grid_on(), gf, h.get("label"),
+                       dm["uw"], dm["ud"])
             add(key, pre + (h["name"] or M.GEO_NAMES[h["geo"]]), "holder",
-                (lambda h=dict(h), sk=sockets, pk=pockets, d=dm["d"]: to_world(holder_solid(doc, h, sk, pk), d)),
+                (lambda h=dict(h), sk=sockets, pk=pockets, ft=feet, d=dm["d"]:
+                 to_world(holder_solid(doc, h, sk, pk, ft), d)),
                 (h["x"], pd - h["y"] - dm["d"], z_h), {"surface": s, "holder": h["id"], "cat": h["cat"]})
         clips = doc.clips(s)
         for c in clips:
@@ -468,8 +544,11 @@ def parts_for(doc, surfaces=("floor", "lid"), whole_plate=False):
     for p in parts.values():
         if p["kind"] == "clip":
             s = p["meta"]["surface"]
-            riser = P["riser"] if s == "floor" and P["mount"] != "loose" else 0.0
-            zb = riser + (0.0 if P["mount"] == "loose" else P["t"])
+            if doc.gf_on():
+                zb = M.GF_BASE
+            else:
+                riser = P["riser"] if s == "floor" and P["mount"] != "loose" else 0.0
+                zb = riser + (0.0 if P["mount"] == "loose" else P["t"])
             fixed = []
             hs = {h["id"]: h for h in doc.holders(s)}
             cl = [c for c in doc.clips(s) if _key("clip", c["v"]) == p["key"]]

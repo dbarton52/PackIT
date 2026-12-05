@@ -6,7 +6,8 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
-                               QInputDialog, QLabel, QLayout, QLineEdit, QPushButton, QRadioButton, QVBoxLayout, QWidget)
+                               QFrame, QInputDialog, QLabel, QLayout, QLineEdit, QPushButton, QRadioButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from .. import __version__
 from .. import exporter as X
@@ -83,7 +84,6 @@ class BoxDialog(QDialog):
         self.d = copy.deepcopy(doc.d)          # edited copy; the caller applies it
         self.unit_doc = doc
         outer = QVBoxLayout(self)
-        outer.setSizeConstraint(QLayout.SetMinimumSize)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         body = QWidget()
@@ -199,11 +199,58 @@ class BoxDialog(QDialog):
         v.addLayout(g)
         v.addWidget(self.split)
         v.addWidget(_hint("Plates bigger than the bed are split into tiles that lock together."))
+
+        v.addWidget(_label("Printing"))
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(6)
+        self.adjust = LenEdit(doc, P.get("fitAdjust", 0.0))
+        self.adjust.setToolTip("Added to every hole and pocket. Make it 0.2 to 0.4 if your printer prints holes "
+                               "small and tools are tight; negative if they are loose.")
+        g.addWidget(QLabel("Hole size adjust"), 0, 0)
+        g.addWidget(self.adjust, 0, 1)
+        self.infill = LenEdit(doc, P.get("infill", 15.0), unit="%", integer=True)
+        self.infill.setToolTip("The infill you print with, for the filament and time estimate")
+        g.addWidget(QLabel("Infill"), 0, 2)
+        g.addWidget(self.infill, 0, 3)
+        self.price = QLineEdit("%g" % P.get("price", 20.0))
+        self.price.setToolTip("What a 1 kg spool costs you, for the cost estimate")
+        g.addWidget(QLabel("Filament per kg"), 1, 0)
+        g.addWidget(self.price, 1, 1)
+        self.label_style = QComboBox()
+        for k, t in (("engraved", "Engraved"), ("raised", "Raised"), ("inlay", "Two-colour inlay")):
+            self.label_style.addItem(t, k)
+        self.label_style.setCurrentIndex(max(0, self.label_style.findData(P.get("labelStyle", "engraved"))))
+        self.label_style.setToolTip("How labels and size marks are made. Two-colour inlay exports the text as a "
+                                    "second object in each 3MF, flush with the top, to print in another colour.")
+        g.addWidget(QLabel("Labels"), 1, 2)
+        g.addWidget(self.label_style, 1, 3)
+        v.addLayout(g)
+        self.hollow = QCheckBox("Hollow out tall holders underneath to save plastic")
+        self.hollow.setChecked(bool(P.get("hollow")))
+        self.hollow.setToolTip("Leaves a stepped cavity under holders 18 mm and taller, with a solid wall round "
+                               "every pocket. It prints without supports.")
+        v.addWidget(self.hollow)
+        self.magnets = QCheckBox("Magnet holes under Gridfinity feet (6 × 2 mm)")
+        self.magnets.setChecked(bool(P.get("gfMagnets")))
+        self.magnets.setToolTip("Four holes under each cell of every Gridfinity bin and holder, for 6 × 2 mm magnets")
+        v.addWidget(self.magnets)
+        self.ids = QCheckBox("Number every part on its underside")
+        self.ids.setChecked(bool(P.get("partIds", True)))
+        self.ids.setToolTip("Tiles get T1, T2…, split holders A1, A2…, so they go together in the right order. "
+                            "The layout sheet shows where each goes.")
+        v.addWidget(self.ids)
         self.err = QLabel("")
         self.err.setObjectName("Warn")
         self.err.hide()
         v.addWidget(self.err)
-        outer.addWidget(body)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setWidget(body)
+        sc.setMinimumHeight(min(860, body.sizeHint().height() + 4))
+        outer.addWidget(sc, 1)
         foot, ok = _foot(self, "Apply", self._accept)
         save = QPushButton("Save as my box…")
         save.setToolTip("Keep these sizes in the Start from list")
@@ -258,6 +305,12 @@ class BoxDialog(QDialog):
 
     def _values(self):
         out = {}
+        t = self.adjust.e.text().strip()
+        neg = t.startswith("-")
+        a = M.parse_length(self.d, t.lstrip("-")) if t.lstrip("-") else 0.0
+        if a is None:
+            raise ValueError("Check the hole size adjust: enter a number like 0.2 or -0.1.")
+        out["adjust"] = -a if neg else a
         for k, le in self.f.items():
             t = le.e.text().strip()
             v = M.parse_length(self.d, t) if t else 0.0
@@ -316,7 +369,15 @@ class BoxDialog(QDialog):
             if le.e.text() == le._first and abs((nb.get(k) or nb[base]) - nb[base]) < .01:
                 rim = v[base]
             b[k] = None if abs(rim - v[base]) < .01 else round(rim, 2)
-        P.update(splitBig=self.split.isChecked())
+        try:
+            price = float(self.price.text().replace(",", ".").strip() or 20)
+        except ValueError:
+            price = P.get("price", 20.0)
+        inf = self.infill.e.text().strip()
+        P.update(splitBig=self.split.isChecked(), hollow=self.hollow.isChecked(), gfMagnets=self.magnets.isChecked(),
+                 partIds=self.ids.isChecked(), labelStyle=self.label_style.currentData(),
+                 fitAdjust=max(-2.0, min(3.0, v.get("adjust", 0.0))), price=max(0.0, price),
+                 infill=max(0.0, min(100.0, float(inf))) if inf.replace(".", "").isdigit() else P.get("infill", 15.0))
         for t in doc.d.get("trays", []):
             t.pop("spots", None)          # legs find new spots on the changed box
         doc._leg_cache.clear()

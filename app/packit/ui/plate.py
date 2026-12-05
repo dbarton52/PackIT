@@ -57,6 +57,15 @@ def paint_holder(p, h, dm, alpha=1.0):
     if h["geo"] == "gfbin":
         cav = fill.darker(135)        # open bins: keep them readable against the dark baseplate cells
     edge = _pen(C["bodyEdge"], 0.8)
+    if h["geo"] in ("keep", "bump"):
+        col = QColor(C["warn"] if h["geo"] == "bump" else "#9fb7c8")
+        hatch = QColor(col)
+        hatch.setAlphaF(0.55 * alpha)
+        p.setPen(_pen(col.name(), 1.4, Qt.DashLine))
+        p.setBrush(QBrush(hatch, Qt.BDiagPattern if h["geo"] == "keep" else Qt.CrossPattern))
+        p.drawRect(QRectF(0, 0, uw, ud))
+        p.restore()
+        return
     if h["geo"] == "tubes":
         c = QColor(C["cavity"])
         c.setAlphaF(0.55 * alpha)

@@ -201,6 +201,15 @@ def label_cs(text, x0, x1, ymid, size):
     return m3d.CrossSection(polys, m3d.FillRule.EvenOdd)
 
 
+def fit_slice(solid, depth=6.0):
+    """The top few millimetres of a part, moved down to the bed: a quick print to check tools fit."""
+    if solid is None:
+        return None
+    z1 = solid.bounding_box()[5]
+    box = m3d.Manifold.cube((1e4, 1e4, depth)).translate((-5e3, -5e3, z1 - depth))
+    return (solid ^ box).translate((0, 0, -(z1 - depth)))
+
+
 def to_world(man, depth):
     """Plan coordinates (y down the page) -> world (y towards the back), keeping x."""
     return man.mirror((0, 1, 0)).translate((0, depth, 0))
@@ -213,8 +222,9 @@ def through_cuts(doc, h):
         return []
     dm = doc.dims(h)
     out = []
+    adj = float(doc.plate.get("fitAdjust", 0.0) or 0.0) / 2
     for c in dm["g"]["cuts"]:
-        cs = cut_cs(c, dm["ox"], dm["oy"])
+        cs = cut_cs(c, dm["ox"], dm["oy"], 0.0 if c.get("notch") else adj)
         if h.get("rot", 0) % 180:
             cs = cs.rotate(90).translate((dm["ud"], 0))
         out.append(cs.translate((h["x"], h["y"])))
@@ -259,12 +269,14 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
     fl = socket_floor(doc) if sockets else FLOOR
     fl = min(fl, H - 1.0)
     geo, p = h["geo"], h["p"]
+    adj = float(doc.plate.get("fitAdjust", 0.0) or 0.0) / 2      # hole size adjust is on the diameter
+    bottoms = []                 # (cut, z of its floor) for the hollowing below
     body_cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, GF_BIN_R if geo == "gfbin" or doc.gf_on() else 2.0, 6))
     if geo == "tubes":
         base_h = min(H, max(fl, 2.0))
         body = prism(body_cs, 0, base_h)
         tubes = union([prism(cs_circle(r["x"] + ox, r["y"] + oy, r["ro"]), 0, H) for r in g["rings"]])
-        holes = union([prism(cs_circle(r["x"] + ox, r["y"] + oy, r["ri"]), base_h, H + 1) for r in g["rings"]])
+        holes = union([prism(cs_circle(r["x"] + ox, r["y"] + oy, r["ri"] + adj), base_h, H + 1) for r in g["rings"]])
         solid = union([body, tubes])
         if holes is not None:
             solid = solid - holes
@@ -285,16 +297,55 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
             else:
                 depth = H - fl
             for c in g["cuts"]:
-                cs = cut_cs(c, ox, oy)
+                cs = cut_cs(c, ox, oy, 0.0 if c.get("notch") else adj)
                 z0 = -1.0 if through else H - (min(H - fl, float(c["depth"])) if c.get("depth") else depth)
                 if c.get("notch") and not c.get("depth"):
                     z0 = max(z0, H - depth)
                 cuts.append(prism(cs, z0, H + 1))
+                bottoms.append((c, z0))
         if geo == "gfbin" and p.get("lip", True) and H > M.GF_LIP + fl + 1:
             cuts.append(gf_lip_cut(uw, ud, H))
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
+    tcs = text_cs(doc, h)
+    style = doc.plate.get("labelStyle", "engraved")
+    if tcs is not None:
+        if style == "raised":
+            solid = union([solid, prism(tcs, H - 0.01, H + LABEL_DEPTH)])
+        else:
+            solid = solid - prism(tcs, H - LABEL_DEPTH, H + 1)
+    if h.get("rot", 0) % 180:
+        solid = solid.rotate((0, 0, 90)).translate((ud, 0, 0))
+    extra = []
+    for sx, sy in sockets:
+        extra.append(prism(cs_circle(sx, sy, peg_r(doc) + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA))
+    for cx, cy, v in pockets:
+        extra.append(prism(dogbone(cx, cy, v, CLIP_CLEAR), H - CLIP_POCKET, H + 1))
+    ex = union(extra)
+    if ex is not None:
+        solid = solid - ex
+    if doc.plate.get("hollow") and not feet and geo not in ("tubes", "cup", "gfbin", "block") and H >= 18:
+        cav = hollow_cavity(doc, h, body_cs, bottoms, ox, oy, ud, H, sockets, pockets, adj)
+        if cav is not None:
+            solid = solid - cav
+    if feet:
+        ft = union([gf_foot(*f) for f in feet])
+        thr = [cs.translate((-h["x"], -h["y"])) for cs in through_cuts(doc, h)]
+        if thr:
+            ft = ft - prism(union_cs(thr), -1, M.GF_BASE + 0.02)
+        if doc.plate.get("gfMagnets"):
+            ft = ft - union([magnet_holes(*f) for f in feet])
+        solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
+    return solid
+
+
+def text_cs(doc, h):
+    """The holder's label and size marks as one 2D outline (unrotated frame), or None."""
+    dm = doc.dims(h)
+    g, uw, ud, ox, oy = dm["g"], dm["uw"], dm["ud"], dm["ox"], dm["oy"]
+    geo = h["geo"]
+    parts = []
     text = (h.get("label") or "").strip()
     if text and geo not in NO_LABEL:
         # engraved along the front rim; beside the finger notch when there is one
@@ -306,34 +357,81 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         ymid = ud - band / 2
         cs = label_cs(text, x0, x1, ymid, size)
         if cs is not None and not cs.is_empty():
-            solid = solid - prism(cs, H - LABEL_DEPTH, H + 1)
-    marks = []
+            parts.append(cs)
     for mk in g.get("marks") or []:
         if not mk["t"]:
             continue
         cs = label_cs(mk["t"], ox + mk["x"] - mk["w"] / 2 + 0.5, ox + mk["x"] + mk["w"] / 2 - 0.5, oy + mk["y"],
                       min(4.2, M.MARK_BAND * 0.6))
         if cs is not None and not cs.is_empty():
-            marks.append(cs)
-    if marks:
-        solid = solid - prism(union_cs(marks), H - LABEL_DEPTH, H + 1)
+            parts.append(cs)
+    if not parts:
+        return None
+    return union_cs(parts)
+
+
+def inlay_solid(doc, h):
+    """For two-colour labels: the text that fills the engraving, flush with the top, in the holder's
+    placed frame (as holder_solid). Print it in a second colour; slicers keep it as a part of the holder."""
+    tcs = text_cs(doc, h)
+    if tcs is None:
+        return None
+    dm = doc.dims(h)
+    H = float(h["h"])
+    sol = prism(tcs, H - LABEL_DEPTH, H)
     if h.get("rot", 0) % 180:
-        solid = solid.rotate((0, 0, 90)).translate((ud, 0, 0))
-    extra = []
-    for sx, sy in sockets:
-        extra.append(prism(cs_circle(sx, sy, peg_r(doc) + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA))
-    for cx, cy, v in pockets:
-        extra.append(prism(dogbone(cx, cy, v, CLIP_CLEAR), H - CLIP_POCKET, H + 1))
-    ex = union(extra)
-    if ex is not None:
-        solid = solid - ex
-    if feet:
-        ft = union([gf_foot(*f) for f in feet])
-        thr = [cs.translate((-h["x"], -h["y"])) for cs in through_cuts(doc, h)]
-        if thr:
-            ft = ft - prism(union_cs(thr), -1, M.GF_BASE + 0.02)
-        solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
-    return solid
+        sol = sol.rotate((0, 0, 90)).translate((dm["ud"], 0, 0))
+    if doc.gf_on():
+        sol = sol.translate((0, 0, M.GF_BASE))
+    return sol
+
+
+MAGNET = (3.25, 2.4)       # radius and depth of a 6 x 2 mm magnet hole
+
+
+def magnet_holes(x, y, w, d):
+    """Four magnet holes under a Gridfinity foot (13 mm from the cell's middle, as the standard)."""
+    cx, cy = x + w / 2, y + d / 2
+    k = min(13.0, w / 2 - 5, d / 2 - 5)
+    if k < 6:
+        return None
+    r, dp = MAGNET
+    return union([prism(cs_circle(cx + sx * k, cy + sy * k, r), -0.01, dp) for sx in (-1, 1) for sy in (-1, 1)])
+
+
+def hollow_cavity(doc, h, body_cs, bottoms, ox, oy, ud, H, sockets, pockets, adj):
+    """A cavity under a tall holder to save plastic: open at the bottom, stepping in as it rises so it
+    prints without supports, and kept clear of every pocket floor, peg socket and clip by a solid wall."""
+    wall = 2.4
+    rot = h.get("rot", 0) % 180
+
+    def turned(cs):
+        return cs.rotate(90).translate((ud, 0)) if rot else cs
+    base = turned(body_cs.offset(-wall, m3d.JoinType.Round))
+    near = [cs_circle(sx, sy, peg_r(doc) + PEG_CLEAR + 1.6) for sx, sy in sockets]
+    near += [dogbone(cx, cy, v, 1.8) for cx, cy, v in pockets]
+    if near:
+        base = base - union_cs(near)
+    grown = [(turned(cut_cs(c, ox, oy, wall + max(0.0, adj))), z0) for c, z0 in bottoms]
+    top = H - 3.0
+    step, inset = 1.0, 0.8
+    layers = []
+    z, k = 0.0, 0
+    while z < top and k < 120:
+        zt = min(top, z + step)
+        cs = base.offset(-inset * k, m3d.JoinType.Square) if k else base
+        # keep a wall under every pocket whose floor is at or below this layer
+        av = [g for g, z0 in grown if z0 - wall < zt]
+        if av:
+            cs = cs - union_cs(av)
+        if cs.is_empty() or cs.area() < 4:
+            if k > 3:
+                break
+        else:
+            layers.append(prism(cs, z - (0.01 if k == 0 else 0), zt + 0.001))
+        z += step
+        k += 1
+    return union(layers)
 
 
 def top_cs(doc, h):
@@ -530,18 +628,36 @@ def _plate_solid(doc, surface, holders=None):
     elif doc.plate["mount"] == "fused":
         parts = [solid]
         for h in holders:
+            if h["geo"] in M.NOPRINT:
+                continue
             hs = holder_solid(doc, h)
             parts.append(hs.translate((h["x"], h["y"], t - 0.01)))
         solid = union(parts)
     thr = union_cs([cs for h in holders for cs in through_cuts(doc, h)])
     if not thr.is_empty():
         solid = solid - prism(thr, -1, t + PEG_H + 1)
+    solid = _bump_recesses(doc, solid, holders, t)
     if surface == "floor":
         sock = [prism(cs_circle(x, y, peg_r(doc) + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA) for x, y in leg_points(doc)]
         s = union(sock)
         if s is not None:
             solid = solid - s
     return solid
+
+
+def _bump_recesses(doc, solid, holders, top):
+    """Recesses under the plate over bumps and ribs on the box floor."""
+    cuts = []
+    for h in holders:
+        if h["geo"] != "bump":
+            continue
+        x, y, w, d = doc.rect(h)
+        hg = min(float(h["p"].get("hgt", 3.0)) + 0.6, top - 0.8)
+        if hg <= 0:
+            continue
+        cuts.append(prism(cs_poly(PL.rounded_rect(x - 1, y - 1, w + 2, d + 2, 1.0, 4)), -1, hg))
+    u = union(cuts)
+    return solid - u if u is not None else solid
 
 
 def gf_plate_solid(doc, cs, holders):
@@ -554,7 +670,7 @@ def gf_plate_solid(doc, cs, holders):
     thr = union_cs([c for h in holders for c in through_cuts(doc, h)])
     if not thr.is_empty():
         solid = solid - prism(thr, -1, M.GF_PLATE_H + 1)
-    return solid
+    return _bump_recesses(doc, solid, holders, M.GF_PLATE_H)
 
 
 def _dove_cs(sx, sy, vertical, grow=0.0):
@@ -720,6 +836,8 @@ def parts_for(doc, surfaces=None, whole_plate=False):
         if P["mount"] == "fused":
             continue
         for h in holders:
+            if h["geo"] in M.NOPRINT:
+                continue
             sockets, pockets, feet = holder_extras(sd, h, s)
             dm = sd.dims(h)
             key = _key("holder", h["geo"], h["p"], h["h"], h.get("rot", 0) % 180, h.get("through"), sockets, pockets,
@@ -751,6 +869,10 @@ def parts_for(doc, surfaces=None, whole_plate=False):
                 (lambda h=dict(h), sk=sockets, pk=pockets, ft=feet, d=dm["d"], sd=sd:
                  to_world(holder_solid(sd, h, sk, pk, ft), d)),
                 (sx + h["x"], sy + pd - h["y"] - dm["d"], z_h), meta)
+            if P.get("labelStyle") == "inlay" and (h.get("label") or dm["g"].get("marks")):
+                add(_key(key, "inlay"), name + " (label inlay)", "inlay",
+                    (lambda h=dict(h), d=dm["d"], sd=sd: to_world(inlay_solid(sd, h), d)),
+                    (sx + h["x"], sy + pd - h["y"] - dm["d"], z_h), dict(meta, pair=key))
         # clips sit in pockets at the top of their holders, at the lower of the two tops
         zb = z_h + (M.GF_BASE if gf else 0.0)
         hs = {h["id"]: h for h in holders}

@@ -40,7 +40,9 @@ CATS = [
     ("drivers", "Drivers and pens"),
     ("pliers", "Pliers and wrenches"),
     ("bits", "Bits and small parts"),
+    ("flat", "Lay-flat, for shallow drawers"),
     ("power", "Power tools and batteries"),
+    ("more", "More tools"),
     ("gridfinity", "Gridfinity bins"),
     ("filler", "Fill and space"),
 ]
@@ -88,6 +90,51 @@ LIBRARY = [
      {"pw": 76, "pd": 116}, 30, 60, False),
     ("cradle", "power", "Tool cradle", "Lay-flat pocket for a tool", "cradle",
      {"len": 240, "dia": 52}, 38, 20, False),
+    # lay-flat trays: tools lie side by side, for shallow tool chest drawers
+    ("flatwrench", "flat", "Lay-flat wrench tray", "A pocket sized to each wrench, side by side", "flat",
+     {"count": 7, "len": 180, "wid": 30, "gap": 5.0, "depth": 8.0, "clr": 1.5, "marks": True,
+      "sizes": [{"t": t, "mm": a, "mm2": b} for t, a, b in (("8", 20, 135), ("10", 24, 155), ("12", 28, 175),
+                                                             ("13", 30, 185), ("14", 32, 195), ("17", 38, 230),
+                                                             ("19", 42, 250))]}, 11, 0, False),
+    ("flatdriver", "flat", "Lay-flat screwdriver tray", "Long pockets side by side, a finger groove across",
+     "flat", {"count": 6, "len": 210, "wid": 32, "gap": 5.0, "depth": 14.0}, 17, 12, False),
+    ("flatplier", "flat", "Lay-flat pliers tray", "Wide pockets for pliers and cutters", "flat",
+     {"count": 4, "len": 200, "wid": 62, "gap": 6.0, "depth": 12.0}, 15, 6, False),
+    ("flatratchet", "flat", "Lay-flat ratchet and extensions", "One ratchet pocket and three bar pockets", "flat",
+     {"count": 4, "len": 200, "wid": 30, "gap": 5.0, "depth": 14.0, "clr": 1.0, "marks": False,
+      "sizes": [{"t": "Ratchet", "mm": 42, "mm2": 200}, {"t": "75", "mm": 14, "mm2": 80},
+                {"t": "150", "mm": 14, "mm2": 155}, {"t": "250", "mm": 14, "mm2": 255}]}, 17, 4, False),
+    # more tools
+    ("tape", "more", "Tape measure", "Pocket for a tape measure, finger notch", "pocket",
+     {"pw": 72, "pd": 76, "count": 1}, 40, 30, False),
+    ("knife", "more", "Utility knife", "Lay-flat knife pocket", "cradle",
+     {"len": 170, "dia": 32}, 26, 6, False),
+    ("chisels", "more", "Chisel and file rack", "Tilted slots, blades down", "slots",
+     {"count": 6, "slotW": 9, "slotL": 34, "pitch": 30, "angle": 0}, 40, 160, True),
+    ("clamps", "more", "Spring clamp rack", "Slots that clamps clip onto", "slots",
+     {"count": 5, "slotW": 6, "slotL": 40, "pitch": 26, "angle": 0}, 30, 60, False),
+    ("square", "more", "Speed square", "Triangular pocket for a 7 in rafter square", "outline",
+     {"pts": [[6, 6], [190, 6], [6, 190]], "ow": 202, "od": 202, "notch": True, "nx": 50, "depth": 8,
+      "src": "a preset"}, 12, 0, False),
+    ("level", "more", "Torpedo level", "Long pocket, finger notch", "pocket",
+     {"pw": 30, "pd": 235, "count": 1}, 26, 6, False),
+    ("rail", "more", "Socket rail", "A slot the rail of sockets drops into", "slots",
+     {"count": 1, "slotW": 14, "slotL": 300, "pitch": 30, "angle": 0}, 18, 40, False),
+    ("pencils", "more", "Carpenter pencils", "Flat slots for flat pencils", "slots",
+     {"count": 4, "slotW": 8, "slotL": 14, "pitch": 18, "angle": 0}, 40, 140, False),
+    # batteries by size class
+    ("bat12", "power", "12 V stick battery", "Round-ish 12 V pack, stands up; measure yours", "holes",
+     {"cols": 3, "rows": 1, "dia": 44, "pitch": 52}, 50, 60, False),
+    ("bat18c", "power", "18/20 V compact battery, row", "Slide-in pockets for 1.5–3 Ah packs; measure yours",
+     "pocket", {"pw": 76, "pd": 112, "count": 3}, 30, 55, False),
+    ("bat18h", "power", "18/20 V high-capacity battery, row", "Pockets for 5 Ah and bigger packs; measure yours",
+     "pocket", {"pw": 80, "pd": 128, "count": 2}, 32, 70, False),
+    ("drillbody", "power", "Compact drill or driver", "Lay-flat pocket for the body, battery off", "cradle",
+     {"len": 190, "dia": 62}, 40, 25, False),
+    ("keep", "filler", "Keep-clear area", "Reserve space for something you already own; nothing is printed",
+     "keep", {"w": 100, "d": 80}, 50, 0, False),
+    ("bump", "filler", "Floor bump", "A rib or bump on the box floor: the plate gets a recess over it", "bump",
+     {"w": 40, "d": 12, "hgt": 3.0}, 3, 0, False),
     ("fit", "filler", "Sized-to-fit cup", "Grows to fill the gap you drop it in", "cup",
      {"w": 60, "d": 60, "divX": 1, "divY": 1}, 50, 0, False),
     ("block", "filler", "Filler block", "Solid spacer, stops sliding", "block",
@@ -130,7 +177,14 @@ PSPEC = {
     "gfbin": [("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
     "cup": [("w", "Width", "mm", 20, 600, False), ("d", "Depth", "mm", 20, 600, False),
             ("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
-    "pocket": [("pw", "Pocket width", "mm", 20, 300, False), ("pd", "Pocket length", "mm", 20, 300, False)],
+    "pocket": [("pw", "Pocket width", "mm", 20, 300, False), ("pd", "Pocket length", "mm", 20, 400, False),
+               ("count", "Pockets", "", 1, 12, True)],
+    "flat": [("count", "Pockets", "", 1, 30, True), ("wid", "Pocket width", "mm", 5, 200, False),
+             ("len", "Pocket length", "mm", 20, 600, False), ("gap", "Wall between", "mm", 2, 40, False),
+             ("depth", "Pocket depth", "mm", 2, 80, False)],
+    "keep": [("w", "Width", "mm", 5, 1000, False), ("d", "Depth", "mm", 5, 1000, False)],
+    "bump": [("w", "Width", "mm", 2, 600, False), ("d", "Depth", "mm", 2, 600, False),
+             ("hgt", "Bump height", "mm", 0.5, 60, False)],
     "cradle": [("len", "Tool length", "mm", 40, 600, False), ("dia", "Tool body diameter", "mm", 10, 150, False)],
     "block": [("w", "Width", "mm", 5, 600, False), ("d", "Depth", "mm", 5, 600, False)],
     "outline": [("depth", "Pocket depth", "mm", 3, 120, False)],
@@ -138,8 +192,10 @@ PSPEC = {
 }
 GEO_NAMES = {"holes": "Round holes", "tubes": "Tube cluster", "slots": "Slots", "hex": "Hex bit strip",
              "cup": "Open cup", "pocket": "Pocket", "cradle": "Lay-flat cradle", "block": "Filler block",
-             "outline": "Traced outline", "gfbin": "Gridfinity bin", "tray": "Traced tool tray"}
+             "outline": "Traced outline", "gfbin": "Gridfinity bin", "tray": "Traced tool tray",
+             "flat": "Lay-flat pockets", "keep": "Keep-clear area", "bump": "Floor bump"}
 THROUGH_GEOS = ("holes", "slots")
+NOPRINT = ("keep", "bump")      # marked on the plan but not printed as holders
 
 PROFILES = [
     {"id": "large", "name": "Large stackable tool box", "W": 500.0, "D": 320.0, "H": 250.0, "r": 10.0, "lid": 45.0, "shape": None},
@@ -219,11 +275,25 @@ def geom(g, p):
             for i in range(nx):
                 divs.append({"x": wall + i * (cw + wall), "y": wall + j * (ch + wall), "w": cw, "h": ch})
     elif g == "pocket":
-        w, d = p["pw"] + 12, p["pd"] + 10
-        cuts.append({"t": "r", "x": w / 2, "y": d / 2 + 1, "w": p["pw"], "h": p["pd"], "a": 0, "rx": 4})
+        n = max(1, int(p.get("count", 1)))
+        step = p["pw"] + 8
+        w, d = n * step - 8 + 12, p["pd"] + 10
         nr = min(16, p["pw"] / 3)
-        cuts.append({"t": "r", "x": w / 2, "y": d - nr * .8, "w": 2 * nr, "h": nr * 1.6, "a": 0, "rx": nr * .6,
-                     "notch": True})
+        for i in range(n):
+            cx = 6 + p["pw"] / 2 + i * step
+            cuts.append({"t": "r", "x": cx, "y": d / 2 + 1, "w": p["pw"], "h": p["pd"], "a": 0, "rx": 4})
+            cuts.append({"t": "r", "x": cx, "y": d - nr * .8, "w": 2 * nr, "h": nr * 1.6, "a": 0, "rx": nr * .6,
+                         "notch": True})
+    elif g == "flat":
+        n = max(1, int(p["count"]))
+        gap = p.get("gap", 5.0)
+        w = n * p["wid"] + (n - 1) * gap + 2 * E
+        d = p["len"] + 2 * E
+        for i in range(n):
+            cuts.append({"t": "r", "x": E + p["wid"] / 2 + i * (p["wid"] + gap), "y": d / 2, "w": p["wid"],
+                         "h": p["len"], "a": 0, "rx": min(p["wid"] / 2, 8), "depth": p["depth"]})
+        cuts.append({"t": "r", "x": w / 2, "y": d / 2, "w": w - 2 * E + 2, "h": 22, "a": 0, "rx": 8,
+                     "notch": True, "depth": p["depth"]})
     elif g == "cradle":
         w, d = p["len"] + 2 * E, p["dia"] + 2 * E
         bl, nd = p["len"] * .62, p["dia"] * .55
@@ -253,7 +323,7 @@ def geom(g, p):
 
 
 # ------------------------------------------------------------------ graduated sizes
-GRADED_GEOS = ("holes", "hex", "slots")
+GRADED_GEOS = ("holes", "hex", "slots", "flat")
 MARK_BAND = 7.0          # strip in front of the last row that carries each size's engraved mark
 SIZE_SETS = [
     # key, name, geometry, tokens (label, size in mm[, second size]), clearance
@@ -282,6 +352,14 @@ SIZE_SETS = [
     ("wrench-in", "Inch combination wrenches, 1/4 to 3/4 (typical)", "slots",
      [("1/4", 4.0, 14.0), ("5/16", 4.5, 16.0), ("3/8", 5.0, 18.0), ("7/16", 5.5, 20.0), ("1/2", 6.0, 21.0),
       ("9/16", 6.5, 23.0), ("5/8", 7.0, 25.0), ("11/16", 7.0, 26.0), ("3/4", 7.5, 28.0)], 1.0),
+]
+SIZE_SETS += [
+    ("flat-wrench-mm", "Metric wrenches lying flat, 8 to 19 (typical)", "flat",
+     [("8", 20, 135), ("10", 24, 155), ("11", 26, 165), ("12", 28, 175), ("13", 30, 185), ("14", 32, 195),
+      ("15", 34, 205), ("17", 38, 230), ("19", 42, 250)], 1.5),
+    ("flat-wrench-in", "Inch wrenches lying flat, 1/4 to 3/4 (typical)", "flat",
+     [("1/4", 18, 120), ("5/16", 20, 135), ("3/8", 24, 150), ("7/16", 27, 165), ("1/2", 30, 180),
+      ("9/16", 33, 195), ("5/8", 36, 210), ("11/16", 38, 225), ("3/4", 41, 240)], 1.5),
 ]
 SETS = {k: {"key": k, "name": n, "geo": g, "tokens": t, "clr": c} for k, n, g, t, c in SIZE_SETS}
 
@@ -361,6 +439,21 @@ def _graded_geom(g, p, sz):
     rows = max(1, int(p.get("rows", 1))) if g != "slots" else 1
     show = bool(p.get("marks"))
     cuts, marks = [], []
+    if g == "flat":
+        x = E
+        L = max(b or float(p.get("len", 150)) for _, _, b in sz)
+        for t, wd, ln in sz:
+            ln = ln or float(p.get("len", 150))
+            cuts.append({"t": "r", "x": x + wd / 2, "y": E + L / 2, "w": wd, "h": ln, "a": 0, "rx": min(wd / 2, 8),
+                         "depth": p.get("depth", 10.0)})
+            if show:
+                marks.append({"x": x + wd / 2, "y": E + L + MARK_BAND / 2 + 1, "t": t, "w": wd + gap})
+            x += wd + gap
+        w = x - gap + E
+        cuts.append({"t": "r", "x": w / 2, "y": E + L / 2, "w": w - 2 * E + 2, "h": 22, "a": 0, "rx": 8,
+                     "notch": True, "depth": p.get("depth", 10.0)})
+        d = L + 2 * E + (MARK_BAND + 1 if show else 0)
+        return {"w": round(w, 2), "d": round(d, 2), "cuts": cuts, "rings": [], "divs": [], "marks": marks}
     if g == "slots":
         a = math.radians(p.get("angle", 0))
         ca, sa = math.cos(a), math.sin(a)
@@ -482,7 +575,8 @@ def default_doc():
         "profile": box.pop("id"), "box": box,
         "plate": {"t": 4.0, "riser": 0.0, "clr": 1.0, "mount": "grid", "grid": 12.0, "roundGrid": True,
                   "clips": True, "bed": {"x": 256.0, "y": 256.0}, "joint": "dovetail",
-                  "gfSide": "end", "splitBig": True},
+                  "gfSide": "end", "splitBig": True, "infill": 15.0, "price": 20.0, "fitAdjust": 0.0,
+                  "hollow": False, "labelStyle": "engraved", "gfMagnets": False, "partIds": True},
         "surfaces": {"floor": [], "lid": []}, "surface": "floor",
         "custom": [],
     }
@@ -1091,7 +1185,20 @@ class Doc:
                 return False
             if any(self.overlap(r, k) for k in self.keepouts()):
                 return False
-            return not any(o["id"] != ignore and self.overlap(r, self.rect(o)) for o in self.holders())
+            me = next((o for o in self.holders() if o["id"] == ignore), None)
+            if me is not None and not self.blocks(me):
+                return True
+            return not any(o["id"] != ignore and self.blocks(o) and self.overlap(r, self.rect(o))
+                           for o in self.holders())
+
+    def blocks(self, h):
+        """False for a floor bump low enough to hide in a recess under the plate: holders can sit over it."""
+        if h["geo"] != "bump":
+            return True
+        P = self.plate
+        if P["mount"] == "loose" or self.surface_of(h) != "floor":
+            return True
+        return float(h["p"].get("hgt", 3.0)) > P["t"] - 0.8
 
     def fits(self, h, surface=None):
         return self.fits_at(self.rect(h), h["id"], surface or self.surface_of(h))
@@ -1116,6 +1223,8 @@ class Doc:
         for h in self.holders(s):
             if not self.fits(h, s):
                 out.append((h, "won't fit"))
+            elif h["geo"] in NOPRINT:
+                continue
             elif self.height_over(h, s) > 0:
                 out.append((h, "hits the lid"))
             elif not self.bed_ok(h):
@@ -1137,7 +1246,7 @@ class Doc:
         None when the holder fits the bed whole, or the holders print on the plate anyway (fused)."""
         dm = self.dims(h)
         w, d = dm["w"], dm["d"]
-        if self.fits_bed(w, d) or self.plate["mount"] == "fused":
+        if self.fits_bed(w, d) or self.plate["mount"] == "fused" or h["geo"] in NOPRINT:
             return None
         if not self.plate.get("splitBig", True):
             return {"xs": [], "ys": [], "n": 1, "ok": False}
@@ -1210,7 +1319,7 @@ class Doc:
     def clips(self, surface=None):
         if not self.plate["clips"]:
             return []
-        hs = self.holders(surface)
+        hs = [h for h in self.holders(surface) if h["geo"] not in NOPRINT]
         rs = [(h["id"], self.rect(h)) for h in hs]
         out = []
         for i in range(len(rs)):
@@ -1429,6 +1538,48 @@ class Doc:
         finally:
             self.d["surface"] = cur
         return lost
+
+    def arrange(self, surface=None):
+        """Pack the holders on a surface tightly from the back-left corner, biggest first, turning each
+        the way that keeps the layout shallowest. Keep-clear areas and floor bumps stay where they are.
+        Returns how many couldn't be placed (they keep their old spots)."""
+        with self.on(surface):
+            hs = [h for h in self.holders() if h["geo"] not in NOPRINT]
+            old = {h["id"]: (h["x"], h["y"], h.get("rot", 0)) for h in hs}
+            for h in hs:
+                h["x"], h["y"] = -1e5, -1e5
+            hs.sort(key=lambda h: -(self.dims(h)["w"] * self.dims(h)["d"]))
+            lost = 0
+            for h in hs:
+                best = None
+                for rot in (0, 90):
+                    h["rot"] = rot
+                    sp = self.first_free(h)
+                    if sp is None:
+                        continue
+                    dm = self.dims(h)
+                    k = (round(sp[1] + dm["d"], 1), round(sp[0] + dm["w"], 1))
+                    if best is None or k < best[0]:
+                        best = (k, rot, sp)
+                if best is None:
+                    h["x"], h["y"], h["rot"] = old[h["id"]]
+                    lost += 1
+                else:
+                    h["rot"] = best[1]
+                    h["x"], h["y"] = best[2]
+            return lost
+
+    def tip_risk(self, h):
+        """For tools that stand up in holes: how many times taller the tool stands above the holder than
+        the hole is deep. Over about 3, a bump can knock it over."""
+        if h["geo"] not in ("holes", "hex", "tubes") or h["up"] <= 0:
+            return 0.0
+        depth = h["h"] - 1.6
+        if h["geo"] == "hex":
+            depth = min(depth, 14.0)
+        if h.get("through") and h["geo"] in THROUGH_GEOS:
+            depth = h["h"] + self.plate["t"]
+        return h["up"] / max(depth, 1.0)
 
     def pack_rows(self, rows, surface):
         """Lay holders out row by row on the grid (used for the sample layout)."""

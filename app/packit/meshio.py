@@ -140,7 +140,7 @@ def write_stl(path, objects):
     rec = np.zeros(len(f), dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
     rec["n"], rec["v"] = n, tri
     with open(path, "wb") as fh:
-        head = ("BinMaker: " + ", ".join(o[0] for o in objects))[:80].encode("ascii", "replace")
+        head = ("PackIT: " + ", ".join(o[0] for o in objects))[:80].encode("ascii", "replace")
         fh.write(head.ljust(80, b" "))
         fh.write(struct.pack("<I", len(f)))
         fh.write(rec.tobytes())

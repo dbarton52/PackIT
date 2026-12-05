@@ -14,7 +14,32 @@ SCOPES = {
     "unique": "Each unique part once, ready to print",
     "whole": "The whole insert as one file, everything in place",
     "selected": "Only the selected holder",
+    "fittest": "Fit test: the top 6 mm of each holder, to check your tools fit first",
 }
+
+
+PLA_DENSITY = 1.24          # g/cm³
+WALL_SKIN = 1.0             # mm of solid shell (walls, top and bottom) the estimate assumes
+GRAMS_PER_HOUR = 14.0       # a typical 0.4 mm nozzle at everyday speeds
+
+
+def mesh_stats(v, f):
+    """(volume mm³, surface area mm²) of a closed triangle mesh."""
+    if v is None or f is None or len(f) == 0:
+        return 0.0, 0.0
+    a, b, c = v[f[:, 0]].astype(np.float64), v[f[:, 1]].astype(np.float64), v[f[:, 2]].astype(np.float64)
+    vol = abs(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2.0
+    return float(vol), float(area)
+
+
+def estimate(v, f, infill=15.0):
+    """Rough filament (g) and print time (h) for one part: a solid skin plus infill inside."""
+    vol, area = mesh_stats(v, f)
+    skin = min(vol, area * WALL_SKIN)
+    used = skin + (vol - skin) * max(0.0, min(100.0, infill)) / 100.0
+    g = used / 1000.0 * PLA_DENSITY
+    return g, g / GRAMS_PER_HOUR
 
 
 def safe_name(s):
@@ -27,6 +52,15 @@ def plan(doc, scope, surfaces=None, sel=None):
     parts = S.parts_for(d, surfaces, whole_plate=(scope == "whole"))
     if scope == "selected":
         parts = [p for p in parts if p["meta"].get("holder") == sel]
+    if scope == "fittest":
+        out = []
+        for p in parts:
+            if p["kind"] != "holder" or p["meta"].get("piece"):
+                continue
+            q = dict(p, key=p["key"] + "|fit", name="Fit test - " + p["name"],
+                     build=(lambda b=p["build"]: S.fit_slice(b())), instances=p["instances"][:1])
+            out.append(q)
+        parts = out
     return parts
 
 
@@ -69,10 +103,19 @@ def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list
                 files.append(path)
     else:
         used = set()
+        inlays = {p["meta"]["pair"]: (p, arr) for p, arr in built if p["kind"] == "inlay"}
         for p, (v, f) in built:
+            if p["kind"] == "inlay":
+                continue
             q = len(p["instances"])
+            objs = [(p["name"], v, f)]
+            if p["key"] in inlays:
+                # two-colour label: one file, two objects, so the slicer can give the text its own filament
+                iv, iff = inlays[p["key"]][1]
+                objs.append((p["name"] + " label", iv, iff))
             # print files sit on the bed at the origin
-            v = v - np.array([v[:, 0].min(), v[:, 1].min(), v[:, 2].min()], np.float32)
+            shift = np.array([v[:, 0].min(), v[:, 1].min(), v[:, 2].min()], np.float32)
+            objs = [(nm_, vv - shift, ff) for nm_, vv, ff in objs]
             nm = safe_name(("%dx %s" % (q, p["name"])) if q > 1 else p["name"])
             stem, k = nm, 2
             while stem.lower() in used:
@@ -80,16 +123,43 @@ def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list
             used.add(stem.lower())
             for fmt in formats:
                 path = os.path.join(folder, "%s.%s" % (stem, fmt))
-                meshio.write(path, [(p["name"], v, f)], fmt)
+                meshio.write(path, objs, fmt)
                 files.append(path)
     if csv_list:
         path = os.path.join(folder, "%s - print list.csv" % base)
         with open(path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
-            w.writerow(["Part", "Quantity", "Width (mm)", "Depth (mm)", "Height (mm)", "Where", "Triangles"])
+            w.writerow(["Part", "Quantity", "Width (mm)", "Depth (mm)", "Height (mm)", "Where",
+                        "Filament each (g)", "Print time each (h)", "Triangles"])
+            tg = th = 0.0
+            infill = float(doc.plate.get("infill", 15.0))
             for p, (v, f) in built:
                 ext = v.max(axis=0) - v.min(axis=0)
-                w.writerow([p["name"], len(p["instances"]), "%.1f" % ext[0], "%.1f" % ext[1], "%.1f" % ext[2],
-                            doc.surface_name(p["meta"].get("surface", "floor")), len(f)])
+                g, hr = estimate(v, f, infill)
+                q = len(p["instances"])
+                tg, th = tg + g * q, th + hr * q
+                w.writerow([p["name"], q, "%.1f" % ext[0], "%.1f" % ext[1], "%.1f" % ext[2],
+                            doc.surface_name(p["meta"].get("surface", "floor")), "%.0f" % g, "%.1f" % hr, len(f)])
+            cost = tg / 1000.0 * float(doc.plate.get("price", 20.0))
+            w.writerow([])
+            w.writerow(["Total (estimate, %d%% infill)" % infill, sum(len(p["instances"]) for p, _ in built), "", "", "",
+                        "", "%.0f" % tg, "%.1f" % th, "about %.2f for filament" % cost])
         files.append(path)
     return files, warnings
+
+
+def totals(doc, cache, parts):
+    """Filament (g), time (h) and filament cost for the parts already built in cache (None for parts
+    still building)."""
+    infill = float(doc.plate.get("infill", 15.0))
+    g = h = 0.0
+    missing = 0
+    for p in parts:
+        arr = cache.get(p) if cache.has(p["key"]) else None
+        if arr is None:
+            missing += 1
+            continue
+        gg, hh = estimate(arr[0], arr[1], infill)
+        g += gg * len(p["instances"])
+        h += hh * len(p["instances"])
+    return g, h, g / 1000.0 * float(doc.plate.get("price", 20.0)), missing

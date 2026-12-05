@@ -235,7 +235,13 @@ class View3D(QWidget):
             self.progress.setText("Couldn't build: %s" % ", ".join(errors[:3]))
         else:
             n = sum(len(p["instances"]) for p in self.parts.values())
-            self.progress.setText("%d parts to print, %d unique" % (n, len(self.parts)))
+            from .. import exporter as X
+            g, hr, cost, _ = X.totals(doc, self.cache, list(self.parts.values()))
+            self.progress.setText("%d parts to print, %d unique · about %s of filament, %s printing" % (
+                n, len(self.parts), ("%.1f kg" % (g / 1000)) if g >= 1000 else "%d g" % round(g),
+                ("%.0f h" % hr) if hr >= 10 else "%.1f h" % hr))
+            self.progress.setToolTip("Estimate for PLA at %d%% infill (Box settings), about %.2f in filament. "
+                                     "Your slicer gives the exact figures." % (doc.plate.get("infill", 15), cost))
         self.frame()
 
     def _box_items(self, doc):

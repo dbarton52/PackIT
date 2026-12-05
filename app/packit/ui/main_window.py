@@ -109,6 +109,10 @@ class MainWindow(QMainWindow):
         A("box", "&Box settings…", None, "box", "Box size, base plate, pegs and printer")
         A("foot", "Edit &footprint", "F", "foot", "Reshape the box floor for boxes that aren't rectangles (F)")
         A("reset", "&Clear this organiser…")
+        A("arrange", "Arrange &holders tightly", "Ctrl+Shift+A", None,
+          "Pack the holders on this layer from the back-left corner, biggest first (Ctrl+Shift+A)")
+        A("keepstl", "Reserve space for an STL…", None, None,
+          "Mark the footprint of something you already have, from its STL, so holders keep off it")
         A("keys", "&Keyboard shortcuts", "F1")
         A("about", "&About %s" % APP_NAME)
         self.acts["foot"].setCheckable(True)
@@ -147,7 +151,7 @@ class MainWindow(QMainWindow):
         sw.setChecked(self.settings.value("app/softwareGL", "false") == "true")
         sw.toggled.connect(self._software_gl)
         bx = mb.addMenu("&Box")
-        for k in ("box", "foot", None, "addtray", "deltray", None, "reset"):
+        for k in ("box", "foot", None, "addtray", "deltray", None, "arrange", "keepstl", None, "reset"):
             bx.addSeparator() if k is None else bx.addAction(a[k])
         h = mb.addMenu("&Help")
         h.addAction(a["keys"])
@@ -1023,6 +1027,38 @@ class MainWindow(QMainWindow):
                 self.view3d._framed = None
                 self.say("Box settings applied.")
                 self._report_fit()
+        elif name == "arrange":
+            if not doc.holders():
+                return self.say("Nothing to arrange here yet.")
+            out = {}
+            self.mutate(lambda: out.update(n=doc.arrange()))
+            self.refresh(panels_now=True)
+            self.say("Arranged. Ctrl+Z puts them back." if not out["n"] else
+                     "%d holder%s didn't fit and stayed where they were." % (out["n"], "" if out["n"] == 1 else "s"),
+                     bool(out["n"]))
+        elif name == "keepstl":
+            path, _ = QFileDialog.getOpenFileName(self, "Reserve space for", self._docs_dir(),
+                                                  "3D models (*.stl *.obj *.3mf *.ply);;All files (*)")
+            if not path:
+                return
+            try:
+                from .. import trace as TR
+                pts, hgt = TR.mesh_outline(path)
+            except Exception as e:
+                return self.say("Couldn't read that file: %s" % e, True)
+            x0, y0, w, d = M.PL.bbox(pts)
+            nm = os.path.splitext(os.path.basename(path))[0][:40]
+            h = M.new_holder(doc.next_id(), "keep", name=nm, p={"w": round(w + 1, 1), "d": round(d + 1, 1)},
+                             h=round(hgt, 1))
+            sp = doc.first_free(h)
+            if sp is None:
+                return self.say("There's no free spot %s × %s for %s." % (
+                    M.to_units(doc.d, w), M.with_unit(doc.d, d), nm), True)
+            h["x"], h["y"] = sp
+            self.mutate(lambda: doc.holders().append(h))
+            self.sel = h["id"]
+            self.refresh(panels_now=True)
+            self.say("Reserved %s × %s for %s. Holders keep off it." % (M.to_units(doc.d, w), M.with_unit(doc.d, d), nm))
         elif name == "reset":
             where = "lid organiser" if doc.surface == "lid" else "box floor"
             if not doc.holders():

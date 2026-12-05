@@ -261,6 +261,11 @@ class Inspector(QWidget):
         lay.addWidget(self._hint(k))
         if not doc.fits(h):
             lay.addWidget(self._note("This holder doesn't fit where it is. Move it, or make it smaller below.", True))
+        tip = doc.tip_risk(h)
+        if tip > 3.0:
+            lay.addWidget(self._note("Tools stand %.0f times higher than their holes are deep, so they may tip over "
+                                     "or fall out when the box moves. Make the holder taller, or lay them flat." %
+                                     tip, False))
         over = doc.height_over(h)
         if over > 0:
             lay.addWidget(self._note("Tools stand <b>%s</b> above the %s, so the lid won't close. Lower the holder, "
@@ -340,6 +345,18 @@ class Inspector(QWidget):
             sec.add(None, cb)
         lay.addWidget(sec)
 
+        if h["geo"] in M.NOPRINT:
+            lay.addWidget(self._hint(
+                "Nothing is printed for this. Holders keep off it, so the space stays free." if h["geo"] == "keep"
+                else ("The plate gets a recess underneath, so it sits flat over the bump."
+                      if doc.blocks(h) is False else
+                      "Too tall to hide under the plate, so holders keep off it.")))
+            lay.addWidget(self._buttons([
+                ("rotate", "Rotate", lambda: host.command("rotate"), None),
+                ("dup", "Duplicate", lambda: host.command("dup"), None),
+                ("del", "Delete", lambda: host.command("delete"), "Danger")]))
+            self._set(body, lay)
+            return
         sec = Section("Height", "h-height")
         if h["geo"] == "gfbin":
             le = LenEdit(doc, h["p"].get("hu", 3), unit="× 7 mm", integer=True)

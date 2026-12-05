@@ -595,6 +595,15 @@ def new_holder(hid, key, x=0.0, y=0.0, lib_entry=None, **kw):
     return h
 
 
+def _letters(n):
+    out = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        out = chr(65 + r) + out
+    return out
+
+
 class Doc:
     """Wraps the JSON-able document dict with the layout rules."""
 
@@ -676,6 +685,33 @@ class Doc:
             yield self
         finally:
             self.d["surface"] = cur
+
+    # -- part IDs (engraved underneath and shown on the layout sheet)
+    def tile_id(self, surface, k):
+        """Short ID for plate tile k of a surface: F1.. on the floor, L1.. on the lid, T1-1.. on tray 1."""
+        if surface == "floor":
+            return "F%d" % (k + 1)
+        if surface == "lid":
+            return "L%d" % (k + 1)
+        keys = [t["key"] for t in sorted(self.d.get("trays", []), key=lambda t: t["z"])]
+        n = keys.index(surface) + 1 if surface in keys else 1
+        return "T%d-%d" % (n, k + 1)
+
+    def piece_letter(self, h):
+        """A letter for each holder split into pieces (A, B, ...), in the order holders appear."""
+        n = 0
+        for s in self.surfaces():
+            for x in self.holders(s):
+                plan = self.split_plan(x) if x["geo"] not in NOPRINT else None
+                if not plan or not (plan["xs"] or plan["ys"]):
+                    continue
+                if x["id"] == h["id"]:
+                    return _letters(n)
+                n += 1
+        return _letters(n)
+
+    def piece_id(self, h, k):
+        return "%s%d" % (self.piece_letter(h), k + 1)
 
     # -- lift-out trays
     def tray(self, surface=None):

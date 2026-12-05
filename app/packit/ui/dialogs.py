@@ -237,8 +237,8 @@ class BoxDialog(QDialog):
         v.addWidget(self.magnets)
         self.ids = QCheckBox("Number every part on its underside")
         self.ids.setChecked(bool(P.get("partIds", True)))
-        self.ids.setToolTip("Tiles get T1, T2…, split holders A1, A2…, so they go together in the right order. "
-                            "The layout sheet shows where each goes.")
+        self.ids.setToolTip("Engraves a short ID 0.4 mm deep underneath: floor tiles F1, F2…, lid tiles L1…, tray tiles "
+                            "T1-1…, and pieces of split holders A1, A2…. The layout sheet shows where each goes.")
         v.addWidget(self.ids)
         self.err = QLabel("")
         self.err.setObjectName("Warn")

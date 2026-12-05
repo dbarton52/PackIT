@@ -201,6 +201,38 @@ def label_cs(text, x0, x1, ymid, size):
     return m3d.CrossSection(polys, m3d.FillRule.EvenOdd)
 
 
+ID_DEPTH = 0.4
+
+
+def engrave_id(solid, text, size=6.0):
+    """Engrave a short part ID into the underside, mirrored so it reads with the part turned over.
+    It goes where the bottom face is solid, nearest the middle; left off if there's no room."""
+    if solid is None or not text:
+        return solid
+    res = text_polygons(text, size)
+    if not res:
+        return solid
+    polys, tw, th = res
+    bb = solid.bounding_box()
+    z0 = bb[2]
+    foot = solid.slice(z0 + 0.05)
+    if foot.is_empty():
+        return solid
+    cx, cy = (bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2
+    base = m3d.CrossSection([[(-x + tw / 2, -y + th / 2) for x, y in p] for p in polys if len(p) >= 3],
+                            m3d.FillRule.EvenOdd)
+    pad = base.offset(1.2, m3d.JoinType.Round)
+    w, d = bb[3] - bb[0], bb[4] - bb[1]
+    tries = [(0, 0)] + [(fx * w, fy * d) for f in (0.15, 0.3) for fx, fy in
+                        ((f, 0), (-f, 0), (0, f), (0, -f), (f, f), (-f, -f), (f, -f), (-f, f))]
+    for dx, dy in tries:
+        spot = pad.translate((cx + dx, cy + dy))
+        if (spot - foot).area() < 0.05:
+            cut = prism(base.translate((cx + dx, cy + dy)), z0 - 1, z0 + ID_DEPTH)
+            return solid - cut
+    return solid
+
+
 def fit_slice(solid, depth=6.0):
     """The top few millimetres of a part, moved down to the bed: a quick print to check tools fit."""
     if solid is None:
@@ -523,6 +555,8 @@ def split_holder(doc, h, solid, plan):
                         -50, 1e3)
             piece = solid ^ box
             if not piece.is_empty() and piece.volume() > 1:
+                if doc.plate.get("partIds", True):
+                    piece = engrave_id(piece, doc.piece_id(h, len(out)), 5.0)
                 out.append((piece, (max(0.0, xs[i]), max(0.0, ys[j]))))
     return out, clips
 
@@ -759,6 +793,8 @@ def _tile_solids(doc, surface):
             piece = whole ^ region
             if piece.is_empty() or piece.volume() < 1:
                 continue
+            if doc.plate.get("partIds", True) and nx * ny > 1:
+                piece = engrave_id(piece, doc.tile_id(surface, n))
             n += 1
             out.append(("Tile %d" % n, piece, (xs[i], ys[j])))
     return out
@@ -835,6 +871,8 @@ def parts_for(doc, surfaces=None, whole_plate=False):
                     label = ("%s, tile %d" % (pname, k + 1)) if nx * ny > 1 else pname
                     if not tray:
                         label = "%sPlate tile %d" % (pre, k + 1)
+                    if nx * ny > 1:
+                        label += " [%s]" % sd.tile_id(s, k)
                     # each tile is placed where it sits; build() returns it in world coordinates
                     add(key, label, "plate",
                         (lambda k=k, tiles=tiles, pd=pd: _tile_world(tiles(), k, pd)), (sx, sy, z_plate),
@@ -878,7 +916,7 @@ def parts_for(doc, surfaces=None, whole_plate=False):
                         cache["p"] = split_holder(sd, h, holder_solid(sd, h, sk, pk, ft), plan)
                     return cache["p"]
                 for k in range(n):
-                    add(_key(key, "piece", k, plan), "%s, piece %d of %d" % (name, k + 1, n), "holder",
+                    add(_key(key, "piece", k, plan), "%s, piece %d of %d [%s]" % (name, k + 1, n, sd.piece_id(h, k)), "holder",
                         (lambda k=k, pieces=pieces, d=dm["d"]: _piece_world(pieces()[0], k, d)),
                         (sx + h["x"], sy + pd - h["y"] - dm["d"], z_h), dict(meta, piece=k))
                 for x, y, v in seam_clip_spots(sd, h, plan):

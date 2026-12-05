@@ -319,7 +319,8 @@ class PlanView(QWidget):
                     tx, ty = xs[i + 1] - 8 / s, ys[j + 1] - 8 / s
                     if PL.contains(plate, tx, ty):
                         q = self.to_screen(tx, ty)
-                        t = "Tile %d" % k
+                        t = ("Tile %d (%s)" % (k, doc.tile_id(doc.surface, k - 1))) if P.get("partIds", True) \
+                            else "Tile %d" % k
                         p.drawText(QPointF(q.x() - QFontMetricsF(self.font_small).horizontalAdvance(t), q.y()), t)
                     k += 1
         self._dims(p, s)

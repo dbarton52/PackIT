@@ -337,6 +337,16 @@ class Inspector(QWidget):
             cb.setChecked(bool(h["p"].get("notch", True)))
             cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notch=on)))
             sec.add(None, cb)
+        if h["geo"] in ("cup", "gfbin"):
+            for key, text, tip in (("tab", "Label tab at the back", "A sloped shelf along the back of each "
+                                    "compartment to write or stick a label on"),
+                                   ("scoop", "Scoop at the front", "A curved front inside each compartment, so "
+                                    "small screws slide out onto your fingers")):
+                cb = QCheckBox(text)
+                cb.setToolTip(tip)
+                cb.setChecked(bool(h["p"].get(key)))
+                cb.toggled.connect(lambda on, key=key: change(lambda x: x["p"].update({key: on})))
+                sec.add(None, cb)
         if h["geo"] in M.THROUGH_GEOS:
             cb = QCheckBox("Tools drop through the plate")
             cb.setToolTip("Cuts matching holes in the base plate so long blades and handles can hang below")

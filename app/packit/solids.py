@@ -308,6 +308,27 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
+        if geo in ("cup", "gfbin") and (p.get("tab") or p.get("scoop")):
+            top = H - (M.GF_LIP + 0.6 if geo == "gfbin" and p.get("lip", True) else 0.8)
+            add = []
+            for c in g["divs"]:
+                x0, x1 = c["x"] + ox - 0.01, c["x"] + ox + c["w"] + 0.01
+                y0, y1 = c["y"] + oy - 0.01, c["y"] + oy + c["h"] + 0.01
+                if p.get("tab") and c["h"] > 25 and top - fl > 14:
+                    t = min(13.0, c["h"] * 0.3)
+                    pts = [(x, y, z) for x in (x0, x1) for y, z in ((y0, top), (y0 + t, top), (y0 + t, top - 1.4),
+                                                                     (y0, top - t - 1.4))]
+                    add.append(m3d.Manifold.hull_points(pts))
+                if p.get("scoop") and c["h"] > 20:
+                    R = min(14.0, c["h"] / 3, (top - fl) * 0.7)
+                    if R > 3:
+                        blk = m3d.Manifold.cube((x1 - x0, R, R)).translate((x0, y1 - R, fl - 0.01))
+                        cyl = m3d.Manifold.cylinder(x1 - x0 + 2, R, R, 48).rotate((0, 90, 0)).translate(
+                            (x0 - 1, y1 - R, fl + R))
+                        add.append(blk - cyl)
+            ad = union(add)
+            if ad is not None:
+                solid = union([solid, ad])
     tcs = text_cs(doc, h)
     style = doc.plate.get("labelStyle", "engraved")
     if tcs is not None:

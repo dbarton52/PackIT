@@ -11,7 +11,8 @@ PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/
 CACHE="${CACHE:-$ROOT/build/cache}"
 STAGE="$ROOT/build/PackIT"
 DIST="$ROOT/dist"
-WHEELS=(PySide6-Essentials==6.12.1 shiboken6==6.12.1 numpy==2.5.5 manifold3d==3.5.5 pyqtgraph==0.14.0 PyOpenGL==3.1.10 colorama==0.4.6)
+WHEELS=(PySide6-Essentials==6.12.1 shiboken6==6.12.1 numpy==2.5.5 manifold3d==3.5.5 pyqtgraph==0.14.0 PyOpenGL==3.1.10 colorama==0.4.6
+        opencv-python-headless==5.1.0.95)
 
 echo "== PackIT $VERSION"
 mkdir -p "$CACHE/wheels" "$DIST"
@@ -58,6 +59,8 @@ done
 find "$SP" -name "*.pyi" -delete
 find "$SP" -name "tests" -type d -path "*numpy*" -prune -exec rm -rf {} +
 rm -rf "$SP"/pyqtgraph/examples "$SP"/OpenGL/DLLS/*32*
+# OpenCV: PackIT reads photos and markers only, so drop the video (FFmpeg) library
+rm -f "$SP"/cv2/opencv_videoio_ffmpeg*.dll
 
 # 4. the app itself
 mkdir -p "$STAGE/app"

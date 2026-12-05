@@ -39,8 +39,10 @@ def test_tip_lookup_prefers_the_narrowest_key():
 def test_containers_switch_with_their_own_undo(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QInputDialog
     from packit import model as M
+    from packit.ui import dialogs as D
     from packit.ui.main_window import MainWindow
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Drawer 2", True)))
+    monkeypatch.setattr(D.NewContainerDialog, "ask", classmethod(lambda cls, *a, **k: ("Drawer 2", "insert")))
     w = MainWindow(None)
     w.doc = M.sample_doc()
     w._after_load(False)

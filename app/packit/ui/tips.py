@@ -26,8 +26,19 @@ def _norm(t):
 
 
 def _window_name(w):
-    top = w.window()
-    return type(top).__name__ if top is not None else ""
+    """The class name of the window w is in: its dialog or main window, or a main window embedded in another
+    (a drawer of bins sits inside PackIT's window)."""
+    from PySide6.QtWidgets import QMainWindow
+    p = w
+    while p is not None:
+        # a drawer's menu bar and toolbar move up into PackIT's window but keep the drawer's tips
+        tag = p.property("tipWindow")
+        if tag:
+            return tag
+        if p.isWindow() or isinstance(p, QMainWindow):
+            return type(p).__name__
+        p = p.parentWidget()
+    return ""
 
 
 def _holding(lay, w):
@@ -185,11 +196,16 @@ def install(app=None):
 
 def _key(k):
     parts = k.split("|")
-    return "|".join(x if re.fullmatch(r"[A-Z]\w*(Window|Dialog|Editor)", x) else _norm(x) for x in parts)
+    return "|".join(x if re.fullmatch(r"[A-Z]\w*(Window|Dialog|Editor|Guide)", x) else _norm(x) for x in parts)
 
 
-def add(table=None, patterns=None):
+def add(table=None, patterns=None, windows=None):
+    """Add tips. With windows, a key that doesn't name its own window is kept for those windows only."""
     for k, v in (table or {}).items():
-        TIPS[_key(k)] = v
+        if windows and not re.match(r"[A-Z]\w*(Window|Dialog|Editor|Guide)\|", k):
+            for w in windows:
+                TIPS[_key(w + "|" + k)] = v
+        else:
+            TIPS[_key(k)] = v
     for rx, v in (patterns or []):
         PATTERNS.append((re.compile(rx, re.I), v))

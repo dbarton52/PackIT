@@ -132,6 +132,42 @@ def states(app, tmp=None):
         app.processEvents()
         out += missing(d, "photo/custom")
     d.close()
+    out += bins_states(app, w)
     w.dirty = False
     w.close()
     return _uniq(out)
+
+
+def bins_states(app, w):
+    """A drawer of bins inside the project: its menus, toolbar, panels and dialogs."""
+    from PySide6.QtCore import QSettings
+    from packit.ui import dialogs as D
+    out = []
+    ask = D.NewContainerDialog.ask
+    D.NewContainerDialog.ask = classmethod(lambda cls, *a, **k: ("Drawer", "bins"))
+    try:
+        w.command("addbox")
+    finally:
+        D.NewContainerDialog.ask = ask
+    bw = w.boxes[w.cur]["win"]
+    app.processEvents()
+    out += missing(w, "bins/drawer")
+    from packit.bins import model as BM
+    for kind in ("fixed", "removable", "tool"):
+        b = BM.new_bin(bw.doc.next_id(), 0, 0, 84, 84, kind=kind)
+        bw.doc.level()["bins"].append(b)
+        bw.sel = b["id"]
+        bw.refresh(panels_now=True)
+        app.processEvents()
+        out += missing(w, "bins/" + kind)
+        bw.doc.level()["bins"].remove(b)
+    bw.sel = None
+    from packit.bins.ui.dialogs import BinsExportDialog
+    for boxes in (1, 2):
+        d = BinsExportDialog(bw, bw.doc, QSettings("PackITAudit", "x"), True, {"unique": 3}, boxes=boxes)
+        d.show()
+        app.processEvents()
+        out += missing(d, "bins/export")
+        d.close()
+    w.switch_container(0)
+    return out

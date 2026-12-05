@@ -9,14 +9,15 @@ import traceback
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
-                               QMenu, QMessageBox, QProgressDialog, QTabBar, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QVBoxLayout,
+                               QMenu, QMenuBar, QMessageBox, QProgressDialog, QTabBar, QSizePolicy, QStackedWidget,
+                               QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
 from .. import APP_NAME
 from .. import exporter as X
 from .. import model as M
 from .. import solids as S
-from .dialogs import SHORTCUTS, BoxDialog, ExportDialog, InfoDialog, about_text, all_profiles
+from .dialogs import SHORTCUTS, BoxDialog, ExportDialog, InfoDialog, NewContainerDialog, about_text, all_profiles
 from .inspector import Inspector
 from .library import LibraryPanel
 from .plate import PlanView
@@ -26,7 +27,7 @@ from .view3d import View3D
 from .widgets import LenEdit, Seg
 
 EXT = ".packit"
-FILE_FILTER = "PackIT layouts (*.packit);;All files (*)"
+FILE_FILTER = "PackIT projects (*.packit);;BinMaker layouts (*.binlayout);;All files (*)"
 IDLE = "Drag a holder from the left into the box. Red means it won't fit there."
 
 
@@ -42,7 +43,8 @@ class MainWindow(QMainWindow):
         self.foot = False
         self.dirty = False
         self.undo_stack, self.redo_stack = [], []
-        self.boxes = [{"doc": self.doc, "undo": self.undo_stack, "redo": self.redo_stack, "sel": None}]
+        self.boxes = [{"kind": "insert", "doc": self.doc, "undo": self.undo_stack, "redo": self.redo_stack,
+                       "sel": None}]
         self.cur = 0
         self.cache = S.PartCache()
         self.setWindowIcon(app_icon())
@@ -133,7 +135,11 @@ class MainWindow(QMainWindow):
         self.acts["foot"].setIconText("Footprint")
 
     def _build_menus(self):
-        mb = self.menuBar()
+        # the menu bar and toolbar swap with a drawer of bins' own while one is shown (see _show_page)
+        mb = self.mainbar = QMenuBar()
+        self.menus = QStackedWidget()
+        self.menus.addWidget(mb)
+        self.setMenuWidget(self.menus)
         a = self.acts
         f = mb.addMenu("&File")
         for k in ("new", "open"):
@@ -227,8 +233,14 @@ class MainWindow(QMainWindow):
         self.toolbar = tb
 
     def _build_body(self):
+        central = QWidget()
+        central.setObjectName("Root")
+        cv = QVBoxLayout(central)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.setSpacing(0)
         root = QWidget()
         root.setObjectName("Root")
+        self.workspace = root
         lay = QHBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -249,6 +261,7 @@ class MainWindow(QMainWindow):
         self.boxtabs.setDocumentMode(True)
         self.boxtabs.setExpanding(False)
         self.boxtabs.setDrawBase(False)
+        self.boxtabs.setFocusPolicy(Qt.NoFocus)
         self.boxtabs.setToolTip("Each container in this project: a drawer, tub or case of its own. Click to switch, "
                                 "double-click to rename, right-click for more.")
         self.boxtabs.currentChanged.connect(self.switch_container)
@@ -263,7 +276,10 @@ class MainWindow(QMainWindow):
         self.addbox_btn.clicked.connect(lambda: self.command("addbox"))
         ch.addWidget(self.addbox_btn)
         ch.addStretch(1)
-        sv.addWidget(cbar)
+        cv.addWidget(cbar)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(root)
+        cv.addWidget(self.pages, 1)
         bar = QWidget()
         bar.setObjectName("StageBar")
         bar.setAttribute(Qt.WA_StyledBackground)
@@ -325,7 +341,7 @@ class MainWindow(QMainWindow):
 
         self.inspector = Inspector(self)
         lay.addWidget(self.inspector)
-        self.setCentralWidget(root)
+        self.setCentralWidget(central)
 
         lib = self.library
         lib.dragStarted.connect(self._lib_drag)
@@ -416,11 +432,22 @@ class MainWindow(QMainWindow):
 
     def _after_load(self, dirty, docs=None, cur=0, switching=False):
         if not switching:
+            from .. import exporter as X
+            self._drop_bins_windows()
             docs = docs or [self.doc]
-            self.boxes = [{"doc": d, "undo": [], "redo": [], "sel": None} for d in docs]
+            self.boxes = []
+            for d in docs:
+                if X.is_bins(d):
+                    self.boxes.append({"kind": "bins", "win": self._bins_window(d)})
+                else:
+                    self.boxes.append({"kind": "insert", "doc": d, "undo": [], "redo": [], "sel": None})
             self.cur = cur
-            self.boxes[cur].update(doc=self.doc, undo=self.undo_stack, redo=self.redo_stack)
-            self._fill_boxes()
+            if self.boxes[cur]["kind"] == "insert":
+                self.doc = self.boxes[cur]["doc"]
+                self.boxes[cur].update(undo=self.undo_stack, redo=self.redo_stack)
+            else:
+                # the insert workspace stays ready behind the drawer, on the first insert or an empty one
+                self.doc = next((b["doc"] for b in self.boxes if b["kind"] == "insert"), None) or M.Doc()
         self.sel = None
         self.foot = False
         self.acts["foot"].setChecked(False)
@@ -433,6 +460,8 @@ class MainWindow(QMainWindow):
         self.view3d._framed = None
         self.library.rebuild()
         self.refresh(panels_now=True)
+        if not switching:
+            self._show_page()
 
     def _save(self, path):
         try:
@@ -445,8 +474,12 @@ class MainWindow(QMainWindow):
             return False
         self.path = path
         self.dirty = False
+        for b in self.boxes:
+            if b["kind"] == "bins":
+                b["win"]._dirty = False
         self._add_recent(path)
         self.refresh()
+        self._update_title()
         self.say("Saved %s." % os.path.basename(path))
         return True
 
@@ -512,6 +545,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("file/last", self.path or "")
         self.view3d.pool.clear()
         self.view3d.pool.waitForDone(3000)
+        self._drop_bins_windows()
         e.accept()
 
     # ================================================================== host API
@@ -608,19 +642,99 @@ class MainWindow(QMainWindow):
             self._later.start()
 
     # ================================================================== containers
+    # A project holds containers of two kinds: tool box inserts (laid out here, self.doc) and drawers of bins
+    # (each in its own BinsWindow page). self.doc is always an insert: the current one, or the last one shown.
+    CONTAINER_ACTS = ("addbox", "dupbox", "renamebox", "delbox", "nextbox")
+
+    def _entry_doc(self, b):
+        return b["win"].doc if b["kind"] == "bins" else b["doc"]
+
+    def _is_bins_now(self):
+        return bool(self.boxes) and self.boxes[self.cur]["kind"] == "bins"
+
+    def current_doc(self):
+        if not self.boxes or self.boxes[self.cur]["kind"] == "insert":
+            return self.doc
+        return self.boxes[self.cur]["win"].doc
+
     def docs(self):
         self._stash()
-        return [b["doc"] for b in self.boxes]
+        return [self._entry_doc(b) for b in self.boxes]
 
     def _title(self):
-        name = self.doc.d.get("name") or "Untitled insert"
+        name = self.current_doc().d.get("name") or "Untitled"
         if len(self.boxes) > 1:
             proj = os.path.splitext(os.path.basename(self.path))[0] if self.path else "Untitled project"
             return "%s: %s" % (proj, name)
         return name
 
+    def _update_title(self):
+        self.setWindowTitle("%s[*] — %s" % (self._title(), APP_NAME))
+        self.setWindowModified(self.dirty)
+
     def _stash(self):
-        self.boxes[self.cur].update(doc=self.doc, undo=self.undo_stack, redo=self.redo_stack, sel=self.sel)
+        if self.boxes and self.boxes[self.cur]["kind"] == "insert":
+            self.boxes[self.cur].update(doc=self.doc, undo=self.undo_stack, redo=self.redo_stack, sel=self.sel)
+
+    def _bins_window(self, doc):
+        from ..bins.ui.main_window import BinsWindow
+        w = BinsWindow(host=self, doc=doc)
+        # the project's container commands from the drawer's own menus too
+        bar = w._bar = w.menuBar()
+        bar.setProperty("tipWindow", "BinsWindow")
+        w.toolbar.setProperty("tipWindow", "BinsWindow")
+        m = bar.addMenu("&Containers")
+        for k in ("addbox", "dupbox", "renamebox", "delbox"):
+            m.addAction(self.acts[k])
+        # its menus and toolbar move up to this window, so the container tabs sit below them for either kind
+        self.menus.addWidget(bar)
+        w.removeToolBar(w.toolbar)
+        self.addToolBar(w.toolbar)
+        w.toolbar.hide()
+        self.pages.addWidget(w)
+        return w
+
+    def _drop_bins_windows(self):
+        for b in getattr(self, "boxes", []):
+            w = b.get("win")
+            if w is not None:
+                self._forget_bins_window(w)
+
+    def _forget_bins_window(self, w):
+        self.pages.removeWidget(w)
+        bar = w._bar
+        if self.menus.indexOf(bar) >= 0:
+            self.menus.removeWidget(bar)
+            bar.deleteLater()
+        self.removeToolBar(w.toolbar)
+        w.toolbar.deleteLater()
+        w.close()
+        w.deleteLater()
+
+    def child_changed(self, win):
+        """A drawer of bins changed: the project needs saving."""
+        self.dirty = True
+        self._update_title()
+
+    def _show_page(self):
+        """Show the current container: the insert workspace with PackIT's own menus and toolbar, or a drawer of
+        bins with its own. PackIT's insert commands are switched off meanwhile, so their shortcuts don't clash."""
+        bins = self._is_bins_now()
+        win = self.boxes[self.cur]["win"] if bins else None
+        self.pages.setCurrentWidget(win if bins else self.workspace)
+        self.menus.setCurrentWidget(win._bar if bins else self.mainbar)
+        for b in self.boxes:
+            if b["kind"] == "bins":
+                b["win"].toolbar.setVisible(b["win"] is win)
+        self.toolbar.setVisible(not bins)
+        self.statusBar().setVisible(not bins)
+        for k, a in self.acts.items():
+            if k not in self.CONTAINER_ACTS:
+                a.setEnabled(not bins)
+        if not bins:
+            self._update_actions()
+        self._fill_boxes()
+        self._update_title()
 
     def _fill_boxes(self):
         tb = self.boxtabs
@@ -628,14 +742,22 @@ class MainWindow(QMainWindow):
         while tb.count() > len(self.boxes):
             tb.removeTab(tb.count() - 1)
         for i, b in enumerate(self.boxes):
-            name = b["doc"].d.get("name") or "Container %d" % (i + 1)
+            d = self.doc if (i == self.cur and b["kind"] == "insert") else self._entry_doc(b)
+            name = d.d.get("name") or "Container %d" % (i + 1)
             if i >= tb.count():
                 tb.addTab(name)
             else:
                 tb.setTabText(i, name)
-            bx = b["doc"].box
-            tb.setTabToolTip(i, "%s: %s x %s x %s inside. Double-click to rename, right-click for more." % (
-                name, M.to_units(b["doc"].d, bx["W"]), M.to_units(b["doc"].d, bx["D"]), M.to_units(b["doc"].d, bx["H"])))
+            if b["kind"] == "bins":
+                dw = d.d["drawer"]
+                size = "drawer of bins, %s x %s x %s inside" % (M.to_units(d.d, dw["w"]), M.to_units(d.d, dw["d"]),
+                                                                 M.to_units(d.d, dw["h"]))
+            else:
+                bx = d.box
+                size = "tool box insert, %s x %s x %s inside" % (M.to_units(d.d, bx["W"]), M.to_units(d.d, bx["D"]),
+                                                                  M.to_units(d.d, bx["H"]))
+            tb.setTabIcon(i, icon("walls" if b["kind"] == "bins" else "box"))
+            tb.setTabToolTip(i, "%s: %s. Double-click to rename, right-click for more." % (name, size))
         tb.setCurrentIndex(self.cur)
         tb.blockSignals(False)
         many = len(self.boxes) > 1
@@ -650,66 +772,97 @@ class MainWindow(QMainWindow):
         self._stash()
         self.cur = i
         b = self.boxes[i]
-        self.doc, self.undo_stack, self.redo_stack = b["doc"], b["undo"], b["redo"]
-        dirty = self.dirty
-        self._after_load(dirty, switching=True)
-        self.sel = b["sel"] if b["sel"] is not None and self.doc.find(b["sel"]) is not None else None
-        self._fill_boxes()
-        self.refresh(panels_now=True)
-        self.say("Now laying out %s." % (self.doc.d.get("name") or "this container"))
+        if b["kind"] == "insert":
+            self.doc, self.undo_stack, self.redo_stack = b["doc"], b["undo"], b["redo"]
+            self._after_load(self.dirty, switching=True)
+            self.sel = b["sel"] if b["sel"] is not None and self.doc.find(b["sel"]) is not None else None
+            self.refresh(panels_now=True)
+        self._show_page()
+        if b["kind"] == "insert":
+            self.say("Now laying out %s." % (self.doc.d.get("name") or "this container"))
+        else:
+            b["win"].plate.setFocus()
 
     def add_container(self, dup=False):
         self._stash()
+        cur = self.boxes[self.cur]
         if dup:
-            d = M.Doc(self.doc.snapshot())
-            d.d["name"] = (self.doc.d.get("name") or "Container") + " copy"
+            src = self.current_doc()
+            if cur["kind"] == "bins":
+                from ..bins import model as BM
+                d = BM.Doc(src.snapshot())
+            else:
+                d = M.Doc(src.snapshot())
+            d.d["name"] = (src.d.get("name") or "Container") + " copy"
+            kind = cur["kind"]
         else:
-            name, ok = QInputDialog.getText(self, "Add a container", "Name for the new drawer, tub or case:",
-                                            text="Container %d" % (len(self.boxes) + 1))
-            if not ok:
+            got = NewContainerDialog.ask(self, len(self.boxes) + 1, self.settings)
+            if got is None:
                 return
-            d = M.Doc()
-            # same printer and plate settings, so the parts print alike
-            d.d["plate"], d.d["units"] = copy.deepcopy(self.doc.d["plate"]), self.doc.d["units"]
-            d.d["custom"] = copy.deepcopy(self.doc.d["custom"])
-            d.d["name"] = name.strip() or "Container %d" % (len(self.boxes) + 1)
-        self.boxes.append({"doc": d, "undo": [], "redo": [], "sel": None})
+            name, kind = got
+            units = self.current_doc().d.get("units", "mm")
+            if kind == "bins":
+                from ..bins import model as BM
+                d = BM.Doc()
+                d.d["units"] = units
+            else:
+                d = M.Doc()
+                # same printer and plate settings, so the parts print alike
+                d.d["plate"], d.d["units"] = copy.deepcopy(self.doc.d["plate"]), units
+                d.d["custom"] = copy.deepcopy(self.doc.d["custom"])
+            d.d["name"] = name
+        if kind == "bins":
+            self.boxes.append({"kind": "bins", "win": self._bins_window(d)})
+        else:
+            self.boxes.append({"kind": "insert", "doc": d, "undo": [], "redo": [], "sel": None})
         self.dirty = True
         self._fill_boxes()
         self.switch_container(len(self.boxes) - 1)
-        if not dup:
+        if not dup and kind == "insert":
             self.say("Added %s. Set its inside size in the toolbar, or pick a box from the list." % d.d["name"])
+        elif not dup:
+            self.boxes[self.cur]["win"].say("Added %s. Set the drawer's inside size in the toolbar, then drag bins "
+                                            "in." % d.d["name"])
 
     def rename_container(self, i=None):
         i = self.cur if i is None or i < 0 else i
-        doc = self.boxes[i]["doc"] if i != self.cur else self.doc
+        b = self.boxes[i]
+        doc = self.doc if (i == self.cur and b["kind"] == "insert") else self._entry_doc(b)
         name, ok = QInputDialog.getText(self, "Rename container", "Name:", text=doc.d.get("name") or "")
         if ok and name.strip():
             doc.d["name"] = name.strip()
             self.dirty = True
+            if b["kind"] == "bins":
+                b["win"].refresh()
             self._fill_boxes()
             self.refresh()
+            self._update_title()
 
     def remove_container(self, i=None):
         i = self.cur if i is None or i < 0 else i
         if len(self.boxes) < 2:
             return self.say("A project always keeps at least one container.", True)
-        name = self.boxes[i]["doc"].d.get("name") if i != self.cur else self.doc.d.get("name")
+        b = self.boxes[i]
+        doc = self.doc if (i == self.cur and b["kind"] == "insert") else self._entry_doc(b)
+        name = doc.d.get("name")
         r = QMessageBox.question(self, "Remove container", "Remove “%s” and everything laid out in it? "
                                  "This can't be undone." % name)
         if r != QMessageBox.Yes:
             return
         self._stash()
-        del self.boxes[i]
+        gone = self.boxes.pop(i)
+        if gone["kind"] == "bins":
+            self._forget_bins_window(gone["win"])
         if i < self.cur:
             self.cur -= 1
         self.cur = min(self.cur, len(self.boxes) - 1)
         b = self.boxes[self.cur]
-        self.doc, self.undo_stack, self.redo_stack = b["doc"], b["undo"], b["redo"]
+        if b["kind"] == "insert":
+            self.doc, self.undo_stack, self.redo_stack = b["doc"], b["undo"], b["redo"]
+            self._after_load(True, switching=True)
+            self.refresh(panels_now=True)
         self.dirty = True
-        self._after_load(True, switching=True)
-        self._fill_boxes()
-        self.refresh(panels_now=True)
+        self._show_page()
         self.say("Removed %s." % name)
 
     def _box_menu(self, pos):
@@ -764,6 +917,8 @@ class MainWindow(QMainWindow):
         self.inspector.refresh()
 
     def _update_actions(self):
+        if self._is_bins_now():
+            return
         has = self.doc.find(self.sel) is not None if self.sel is not None else False
         for k in ("dup", "rotate", "savepreset", "exportsel"):
             self.acts[k].setEnabled(has and not self.foot)
@@ -1035,6 +1190,8 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------- commands
     def command(self, name):
+        if self._is_bins_now() and name in ("export", "exportsel"):
+            return self.boxes[self.cur]["win"]._export(selected=(name == "exportsel"))
         doc = self.doc
         h = doc.find(self.sel) if self.sel is not None else None
         if name == "new":
@@ -1270,6 +1427,25 @@ class MainWindow(QMainWindow):
         if not dlg.exec():
             return
         opts = dlg.result()
+        if opts.get("all"):
+            return self.export_all(opts)
+        self._run_export(opts, lambda cb: X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
+                                                   surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"],
+                                                   progress=cb, sheet=opts.get("sheet", False)))
+
+    def export_all(self, opts):
+        """Every container of the project, from either kind's export dialog (opts has "surfaces" from an insert's
+        dialog, or "include" from a drawer's)."""
+        self._run_export(opts, lambda cb: X.export_project(
+            self.docs(), self.cache, opts["scope"], opts["formats"], opts["folder"], current=self.cur,
+            surfaces=opts.get("surfaces"), csv_list=opts["csv"], progress=cb, sheet=opts.get("sheet", False),
+            bins_cache=self._bins_cache(), include=opts.get("include")))
+
+    def _bins_cache(self):
+        b = next((b for b in self.boxes if b["kind"] == "bins"), None)
+        return b["win"].cache if b is not None else None
+
+    def _run_export(self, opts, work):
         prog = QProgressDialog("Building parts…", "Cancel", 0, 100, self)
         prog.setWindowTitle("Exporting")
         prog.setWindowModality(Qt.WindowModal)
@@ -1283,14 +1459,7 @@ class MainWindow(QMainWindow):
             return not prog.wasCanceled()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            if opts.get("all"):
-                files, warns = X.export_project(self.docs(), self.cache, opts["scope"], opts["formats"],
-                                                opts["folder"], current=self.cur, surfaces=opts["surfaces"],
-                                                csv_list=opts["csv"], progress=cb, sheet=opts.get("sheet", False))
-            else:
-                files, warns = X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
-                                        surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"], progress=cb,
-                                        sheet=opts.get("sheet", False))
+            files, warns = work(cb)
         except Exception as e:
             QApplication.restoreOverrideCursor()
             prog.close()

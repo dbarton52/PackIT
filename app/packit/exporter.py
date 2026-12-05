@@ -157,10 +157,23 @@ def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list
     return files, warnings
 
 
+BINS_SCOPE = {"unique": "unique", "whole": "plate", "plate": "plate", "fittest": "unique", "selected": "unique"}
+ALL_BINS = {"lids": True, "dividers": True, "fillers": True, "baseplates": True, "trays": True}
+
+
+def is_bins(doc):
+    """True for a drawer of bins (a container from the bin designer), not a tool box insert."""
+    return "drawer" in doc.d and "levels" in doc.d
+
+
 def export_project(docs, cache, scope, formats, folder, current=0, surfaces=None, csv_list=True, progress=None,
-                   sheet=False):
+                   sheet=False, bins_cache=None, include=None):
     """Every container into a folder of its own, plus one print list for the project.
-    surfaces applies to docs[current]; the others export all their layers."""
+    surfaces (tool box inserts) or include (drawers of bins) apply to docs[current]; the others export
+    everything. scope is either app's name for it ("whole" and "plate" are the same)."""
+    from .bins import exporter as BX
+    from .bins import geometry as BG
+    bins_cache = bins_cache or BG.PartCache()
     files, warnings = [], []
     rows = []
     used = set()
@@ -171,38 +184,52 @@ def export_project(docs, cache, scope, formats, folder, current=0, surfaces=None
             stem, k = "%s (%d)" % (name, k), k + 1
         used.add(stem.lower())
         sub = os.path.join(folder, stem)
+        label = doc.d.get("name") or stem
 
-        def prog(j, n, text, i=i):
+        def prog(j, n, text, i=i, label=label):
             return progress(i * 100 + int(100 * j / max(1, n)), len(docs) * 100,
-                            "%s: %s" % (doc.d.get("name") or stem, text)) if progress else True
+                            "%s: %s" % (label, text)) if progress else True
+        bins = is_bins(doc)
         try:
-            f, w = export(doc, cache, "unique" if scope == "selected" else scope, formats, sub,
-                          surfaces=(surfaces if i == current else None), csv_list=csv_list, progress=prog, sheet=sheet)
+            if bins:
+                bscope = BINS_SCOPE.get(scope, "unique")
+                inc = include if (i == current and include) else ALL_BINS
+                f, w = BX.export(doc, bins_cache, bscope, formats, inc, sub, csv_list=csv_list, progress=prog)
+            else:
+                pscope = "whole" if scope in ("whole", "plate") else ("unique" if scope == "selected" else scope)
+                f, w = export(doc, cache, pscope, formats, sub, surfaces=(surfaces if i == current else None),
+                              csv_list=csv_list, progress=prog, sheet=sheet)
         except ValueError as e:
-            warnings.append("%s: %s" % (doc.d.get("name") or stem, e))
+            warnings.append("%s: %s" % (label, e))
             continue
         if not f and w == ["Cancelled."]:
             return [], w
         files += f
-        warnings += ["%s: %s" % (doc.d.get("name") or stem, x) for x in w]
+        warnings += ["%s: %s" % (label, x) for x in w]
         if csv_list:
-            infill = float(doc.plate.get("infill", 15.0))
-            for p in plan(doc, "unique" if scope == "selected" else scope, surfaces if i == current else doc.surfaces()):
-                arr = cache.get(p) if cache.has(p["key"]) else None
+            if bins:
+                parts = BX.plan(doc, BINS_SCOPE.get(scope, "unique"), include if (i == current and include) else ALL_BINS)
+                infill, price, cc = 15.0, 20.0, bins_cache
+                where = lambda p, doc=doc: doc.d["levels"][p["level"]]["name"]
+            else:
+                pscope = "whole" if scope in ("whole", "plate") else ("unique" if scope == "selected" else scope)
+                parts = plan(doc, pscope, surfaces if i == current else doc.surfaces())
+                infill, price, cc = float(doc.plate.get("infill", 15.0)), float(doc.plate.get("price", 20.0)), cache
+                where = lambda p, doc=doc: doc.surface_name(p["meta"].get("surface", "floor"))
+            for p in parts:
+                arr = cc.get(p) if cc.has(p["key"]) else None
                 if arr is None:
                     continue
                 g, hr = estimate(arr[0], arr[1], infill)
-                rows.append((doc.d.get("name") or stem, p["name"], len(p["instances"]),
-                             doc.surface_name(p["meta"].get("surface", "floor")), g, hr,
-                             float(doc.plate.get("price", 20.0))))
+                rows.append((label, p["name"], len(p["instances"]), where(p), g, hr, price))
     if csv_list and rows:
         path = os.path.join(folder, "Project - print list.csv")
         with open(path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["Container", "Part", "Quantity", "Where", "Filament each (g)", "Print time each (h)"])
             tg = th = cost = 0.0
-            for c, n, q, where, g, hr, price in rows:
-                w.writerow([c, n, q, where, "%.0f" % g, "%.1f" % hr])
+            for c, n, q, where_, g, hr, price in rows:
+                w.writerow([c, n, q, where_, "%.0f" % g, "%.1f" % hr])
                 tg, th, cost = tg + g * q, th + hr * q, cost + g * q / 1000.0 * price
             w.writerow([])
             w.writerow(["Total (estimate)", "", sum(r[2] for r in rows), "", "%.0f" % tg, "%.1f" % th,

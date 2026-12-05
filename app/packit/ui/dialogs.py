@@ -636,3 +636,67 @@ def about_text():
             "shaped like it.</p>"
             "<p>Built with Python, Qt (PySide6) and Manifold. Layouts are saved as .packit files (plain JSON).</p>"
             % __version__)
+
+
+class NewContainerDialog(QDialog):
+    """Name a new container and pick its kind: a tool box insert or a drawer of bins."""
+
+    KINDS = (("insert", "Tool box insert", "Holders for tools on a base plate, for a tool box, case, bag or tub, "
+                                           "with lift-out trays and a lid organiser"),
+             ("bins", "Drawer of bins", "Open bins with dividers, lids and labels for a drawer, stacked in levels, "
+                                        "plus tool trays with pockets shaped to your saved tools"))
+
+    def __init__(self, parent, n, settings):
+        super().__init__(parent)
+        self.setWindowTitle("Add a container")
+        self.settings = settings
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(10)
+        v.addWidget(_label("What is it?"))
+        self.group = QButtonGroup(self)
+        last = settings.value("containers/kind", "insert") if settings is not None else "insert"
+        for key, text, tip in self.KINDS:
+            rb = QRadioButton(text)
+            rb.setToolTip(tip)
+            rb.setProperty("key", key)
+            rb.setChecked(key == last)
+            self.group.addButton(rb)
+            v.addWidget(rb)
+            h = _hint(tip)
+            h.setContentsMargins(24, 0, 0, 4)
+            v.addWidget(h)
+        if self.group.checkedButton() is None:
+            self.group.buttons()[0].setChecked(True)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Name"))
+        self.name = QLineEdit("Container %d" % n)
+        self.name.setToolTip("What you call this drawer, tub or case, as shown on its tab")
+        self.name.selectAll()
+        row.addWidget(self.name, 1)
+        v.addLayout(row)
+        bb = QHBoxLayout()
+        bb.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setToolTip("Close without adding anything")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("Add")
+        ok.setObjectName("Primary")
+        ok.setDefault(True)
+        ok.setToolTip("Add the container to this project and switch to it")
+        ok.clicked.connect(self.accept)
+        bb.addWidget(cancel)
+        bb.addWidget(ok)
+        v.addLayout(bb)
+
+    def kind(self):
+        return self.group.checkedButton().property("key")
+
+    @classmethod
+    def ask(cls, parent, n, settings):
+        d = cls(parent, n, settings)
+        if not d.exec():
+            return None
+        if settings is not None:
+            settings.setValue("containers/kind", d.kind())
+        return (d.name.text().strip() or "Container %d" % n), d.kind()

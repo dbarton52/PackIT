@@ -595,22 +595,35 @@ def new_holder(hid, key, x=0.0, y=0.0, lib_entry=None, **kw):
     return h
 
 
+def _is_bins_dict(c):
+    return isinstance(c, dict) and "drawer" in c and "levels" in c
+
+
+def _container(c):
+    """One container from a file: a tool box insert (Doc) or a drawer of bins (bins.model.Doc)."""
+    if _is_bins_dict(c):
+        from .bins import model as BM
+        return BM.Doc.from_json(json.dumps(c))
+    if not isinstance(c, dict) or "box" not in c or "surfaces" not in c:
+        raise ValueError("One of the containers in this file is damaged.")
+    base = default_doc()
+    base.update(c)
+    return Doc(base)
+
+
 def load_project(text):
-    """A layout file -> ([Doc], index of the current one). A file with one container is a plain layout,
-    so older versions of PackIT still open it; several are kept in a project file."""
+    """A layout file -> ([container], index of the current one). A container is a tool box insert (Doc) or a
+    drawer of bins (bins.model.Doc). A file with one container is a plain layout, so older versions of PackIT
+    (and BinMaker, for a drawer of bins) still open it; several are kept in a project file."""
     data = json.loads(text)
     if isinstance(data, dict) and data.get("kind") == "project":
-        docs = []
-        for c in data.get("containers") or []:
-            base = default_doc()
-            if not isinstance(c, dict) or "box" not in c or "surfaces" not in c:
-                raise ValueError("One of the containers in this file is damaged.")
-            base.update(c)
-            docs.append(Doc(base))
+        docs = [_container(c) for c in data.get("containers") or []]
         if not docs:
             raise ValueError("This project has no containers in it.")
         cur = data.get("current", 0)
         return docs, cur if isinstance(cur, int) and 0 <= cur < len(docs) else 0
+    if _is_bins_dict(data):
+        return [_container(data)], 0
     return [Doc.from_json(text)], 0
 
 

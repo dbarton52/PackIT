@@ -208,6 +208,62 @@ def _selftest(app, w, out_dir):
         log.extend(warns)
         if warns:
             raise RuntimeError("export warnings")
+        return s5
+
+    def s5():
+        # a drawer of bins in the same project: the bin editor, a tool tray, and the photo method's OpenCV parts
+        from packit.bins import exporter as BX, model as BM
+        from packit.ui import dialogs as D
+        ask = D.NewContainerDialog.ask
+        D.NewContainerDialog.ask = classmethod(lambda cls, *a, **k: ("Bench drawer", "bins"))
+        try:
+            w.command("addbox")
+        finally:
+            D.NewContainerDialog.ask = ask
+        bw = w.boxes[w.cur]["win"]
+        bw.mutate(lambda: bw.doc.d.update(BM.sample_doc().snapshot()))
+        bw.refresh(panels_now=True)
+        app.processEvents()
+        w.grab().save(os.path.join(out_dir, "bins.png"))
+        files, warns = BX.export(BM.sample_doc(), bw.cache, "unique", ["stl", "3mf"], {},
+                                 os.path.join(out_dir, "bins_export"))
+        log.append("bins files %d warnings %d" % (len(files), len(warns)))
+        log.extend(warns)
+        from packit.bins import subdiv
+        from packit.bins.ui.bin_editor import BinEditor
+        doc = BM.sample_doc()
+        ed = BinEditor(bw, doc, doc.level(0)["bins"][0])
+        ed.resize(1180, 760)
+        ed.show()
+        app.processEvents()
+        ed.st.snapshot()
+        ed.st.items()[0]["pos"] += 12
+        ed._changed()
+        app.processEvents()
+        ed.grab().save(os.path.join(out_dir, "editor.png"))
+        ed._apply()
+        nb = ed.result_bin
+        log.append("editor walls %d compartments %d" % (len(nb["walls"]), len(subdiv.regions(doc, nb))))
+        from packit.bins import geometry, photo, toolshape, tooltray
+        doc = BM.Doc()
+        tb = BM.new_bin(1, 0.5, 0.5, 5 * BM.GF - BM.GFGAP, 3 * BM.GF - BM.GFGAP, kind="gf", handle="none")
+        doc.level(0)["bins"].append(tb)
+        for k in ("screwdriver", "wrench", "socket"):
+            tooltray.add_tool(doc, tb, toolshape.shape_from_template(k, {}))
+        ok, _ = tooltray.arrange(doc, tb)
+        solid, _ = geometry.tool_tray_solid(doc, tb)
+        log.append("tray arranged %s volume %.0f" % (ok, solid.volume()))
+        from packit.bins.ui.tray_editor import TrayEditor
+        te = TrayEditor(bw, doc, tb)
+        te.resize(1240, 780)
+        te.show()
+        app.processEvents()
+        te.grab().save(os.path.join(out_dir, "tray_editor.png"))
+        te.close()
+        import cv2
+        img = cv2.cvtColor(photo.sheet_image("letter", 0, 6), cv2.COLOR_GRAY2BGR)
+        fit = photo.detect_sheet(img, "letter")
+        log.append("photo markers %d error %.3f mm" % (fit["markers"], fit["err_mm"]))
         log.append("OK")
         finish()
 

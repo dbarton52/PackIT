@@ -487,6 +487,11 @@ class ExportDialog(QDialog):
         self.csv = QCheckBox("Also write a print list (CSV) with quantities and sizes")
         self.csv.setChecked(settings.value("export/csv", "true") == "true")
         v.addWidget(self.csv)
+        self.sheet = QCheckBox("Also write a layout and inventory sheet (PDF) to print")
+        self.sheet.setChecked(settings.value("export/sheet", "true") == "true")
+        self.sheet.setToolTip("One page per layer: a map of where every holder, tile and piece goes, numbered, "
+                              "with a table of names, labels and sizes. A last page lists every part to print.")
+        v.addWidget(self.sheet)
 
         v.addWidget(_label("Folder"))
         row = QHBoxLayout()
@@ -529,6 +534,7 @@ class ExportDialog(QDialog):
         s.setValue("export/scope", self.result_scope())
         s.setValue("export/formats", ",".join(fm))
         s.setValue("export/csv", "true" if self.csv.isChecked() else "false")
+        s.setValue("export/sheet", "true" if self.sheet.isChecked() else "false")
         s.setValue("export/floor", "true" if self.floor.isChecked() else "false")
         s.setValue("export/lid", "true" if self.lid.isChecked() else "false")
         s.setValue("export/trays", "true" if self.trays.isChecked() else "false")
@@ -550,7 +556,8 @@ class ExportDialog(QDialog):
 
     def result(self):
         return {"scope": self.result_scope(), "formats": [k for k, cb in self.fmts.items() if cb.isChecked()],
-                "surfaces": self.surfaces(), "folder": self.folder.text().strip(), "csv": self.csv.isChecked()}
+                "surfaces": self.surfaces(), "folder": self.folder.text().strip(), "csv": self.csv.isChecked(),
+                "sheet": self.sheet.isChecked()}
 
 
 SHORTCUTS = [

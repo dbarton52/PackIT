@@ -64,7 +64,7 @@ def plan(doc, scope, surfaces=None, sel=None):
     return parts
 
 
-def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list=True, progress=None):
+def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list=True, progress=None, sheet=False):
     """Returns (files written, warnings). progress(i, n, text) -> False to cancel."""
     surfaces = surfaces or doc.surfaces()
     parts = plan(doc, scope, surfaces, sel)
@@ -145,6 +145,15 @@ def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list
             w.writerow(["Total (estimate, %d%% infill)" % infill, sum(len(p["instances"]) for p, _ in built), "", "", "",
                         "", "%.0f" % tg, "%.1f" % th, "about %.2f for filament" % cost])
         files.append(path)
+    if sheet:
+        # the layout and inventory PDF needs Qt's painter; it's left out if Qt isn't there
+        try:
+            from .ui.sheet import write_sheet
+            path = os.path.join(folder, "%s - layout and inventory.pdf" % base)
+            write_sheet(M.Doc(doc.snapshot()), path, surfaces, [b for b in built if b[0]["kind"] != "inlay"])
+            files.append(path)
+        except Exception as e:
+            warnings.append("Layout sheet: %s" % e)
     return files, warnings
 
 

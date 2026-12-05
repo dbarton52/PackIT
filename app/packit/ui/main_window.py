@@ -1109,7 +1109,8 @@ class MainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             files, warns = X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
-                                    surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"], progress=cb)
+                                    surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"], progress=cb,
+                                    sheet=opts.get("sheet", False))
         except Exception as e:
             QApplication.restoreOverrideCursor()
             prog.close()

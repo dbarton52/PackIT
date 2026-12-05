@@ -40,7 +40,7 @@ TABLE = {
                            "bigger to match the walls at its height (Ctrl+Shift+T).",
     "Remove this tray": "Delete the tray you are on and every holder on it",
     "Remove tray": "Delete this tray and every holder on it",
-    "Find free spots for legs": "Move the tray's legs to the nearest places on the layer below where no holder is",
+    "Move legs to free spots": "Move the tray's legs to the nearest places on the layer below where no holder is",
     "Clear this organiser": "Remove every holder from the layer you are on",
     "Duplicate this container": "Add a copy of this container, with everything laid out in it, to the project",
     "Rename this container": "Give this drawer, tub or case a new name",

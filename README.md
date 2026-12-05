@@ -33,7 +33,7 @@ Click **+ Container** above the plan to lay out another drawer, tub or case in t
 
 Plastic tubs are often wider at the rim than at the floor. In **Box settings**, set **Width at the rim** and **Depth at the rim** as well as the floor size. Holders stay straight, but each lift-out tray is made bigger to follow the walls at its height.
 
-Click **+ Tray** to add a tray. It stands on legs that rest on the layer below; PackIT puts them where there's no holder, and **Find free spots for legs** moves them again after you rearrange. Set the tray's height above the floor, its rim, handles and legs on the right. Tick **All layers** in the 3D view to see the stack.
+Click **+ Tray** to add a tray. It stands on legs that rest on the layer below; PackIT puts them where there's no holder, and **Move legs to free spots** moves them again after you rearrange. Set the tray's height above the floor, its rim, handles and legs on the right. Tick **All layers** in the 3D view to see the stack.
 
 ### Sizes, splitting and printing
 

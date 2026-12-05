@@ -60,3 +60,41 @@ def test_containers_switch_with_their_own_undo(tmp_path, monkeypatch):
     for x in (w, w2):
         x.dirty = False
         x.close()
+
+
+def test_side_panels_never_scroll_sideways():
+    """Long names (holder sets, battery sizes) must wrap, not push the panels wider than the window."""
+    from PySide6.QtWidgets import QScrollArea
+    from packit import model as M
+    from packit.ui.main_window import MainWindow
+    w = MainWindow(None)
+    w.doc = M.sample_doc()
+    w._after_load(False)
+    w.resize(1480, 920)
+    w.show()
+    QApplication.processEvents()
+
+    def wide(tag):
+        out = []
+        for panel in (w.inspector, w.library):
+            for sa in panel.findChildren(QScrollArea):
+                if sa.widget().minimumSizeHint().width() > sa.viewport().width():
+                    out.append(tag)
+        return out
+    bad = wide("start")
+    for L in M.LIB.values():
+        h = M.new_holder(9000, L["key"], 5, 5)
+        w.doc.holders("floor").append(h)
+        w.sel = 9000
+        w.inspector.refresh()
+        QApplication.processEvents()
+        bad += wide(L["key"])
+        w.doc.holders("floor").remove(h)
+    w.sel = None
+    w.command("addtray")
+    w.inspector.refresh()
+    QApplication.processEvents()
+    bad += wide("tray")
+    assert bad == []
+    w.dirty = False
+    w.close()

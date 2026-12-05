@@ -509,14 +509,18 @@ class Inspector(QWidget):
             host.say("Legs moved to free spots." if not out["n"] else
                      "%d leg%s still sit on a holder below: make room near the edge." % (
                          out["n"], "" if out["n"] == 1 else "s"), bool(out["n"]))
-        sec.add(None, self._buttons([("rotate", "Find free spots for legs", free, None),
-                                     ("del", "Remove tray", lambda: host.command("deltray"), "Danger")]))
+        # one per row: side by side they're wider than the panel
+        sec.add(None, self._buttons([("rotate", "Move legs to free spots", free, None)]))
+        sec.add(None, self._buttons([("del", "Remove tray", lambda: host.command("deltray"), "Danger")]))
         lay.addWidget(sec)
 
     def _sizes(self, sec, h, change):
         """Graduated sizes: a set to start from, the size list, clearance, wall and size marks."""
         d, p, geo = self.host.doc.d, h["p"], h["geo"]
         combo = QComboBox()
+        # long set names mustn't widen the panel past the window
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(12)
         combo.addItem("Same size for every %s" % ("slot" if geo == "slots" else "hole"), "")
         for st in M.SIZE_SETS:
             if st[2] == geo:

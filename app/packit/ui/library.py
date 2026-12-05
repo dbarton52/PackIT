@@ -59,6 +59,7 @@ class LibItem(QFrame):
         col.setSpacing(0)
         t = QLabel(entry["name"])
         t.setStyleSheet("font-weight:500")
+        t.setWordWrap(True)
         col.addWidget(t)
         if sub:
             s = QLabel(sub)

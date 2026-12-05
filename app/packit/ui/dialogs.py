@@ -235,6 +235,11 @@ class BoxDialog(QDialog):
         self.magnets.setChecked(bool(P.get("gfMagnets")))
         self.magnets.setToolTip("Four holes under each cell of every Gridfinity bin and holder, for 6 × 2 mm magnets")
         v.addWidget(self.magnets)
+        self.screws = QCheckBox("Screw holes under Gridfinity feet (M3)")
+        self.screws.setChecked(bool(P.get("gfScrews")))
+        self.screws.setToolTip("An M3 hole 6 mm up into each corner of every Gridfinity foot, so bins can be "
+                               "screwed down to a baseplate that has screw holes. Works with or without magnets.")
+        v.addWidget(self.screws)
         self.ids = QCheckBox("Number every part on its underside")
         self.ids.setChecked(bool(P.get("partIds", True)))
         self.ids.setToolTip("Engraves a short ID 0.4 mm deep underneath: floor tiles F1, F2…, lid tiles L1…, tray tiles "
@@ -374,7 +379,7 @@ class BoxDialog(QDialog):
         except ValueError:
             price = P.get("price", 20.0)
         inf = self.infill.e.text().strip()
-        P.update(splitBig=self.split.isChecked(), hollow=self.hollow.isChecked(), gfMagnets=self.magnets.isChecked(),
+        P.update(splitBig=self.split.isChecked(), hollow=self.hollow.isChecked(), gfMagnets=self.magnets.isChecked(), gfScrews=self.screws.isChecked(),
                  partIds=self.ids.isChecked(), labelStyle=self.label_style.currentData(),
                  fitAdjust=max(-2.0, min(3.0, v.get("adjust", 0.0))), price=max(0.0, price),
                  infill=max(0.0, min(100.0, float(inf))) if inf.replace(".", "").isdigit() else P.get("infill", 15.0))

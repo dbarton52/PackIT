@@ -576,7 +576,7 @@ def default_doc():
         "plate": {"t": 4.0, "riser": 0.0, "clr": 1.0, "mount": "grid", "grid": 12.0, "roundGrid": True,
                   "clips": True, "bed": {"x": 256.0, "y": 256.0}, "joint": "dovetail",
                   "gfSide": "end", "splitBig": True, "infill": 15.0, "price": 20.0, "fitAdjust": 0.0,
-                  "hollow": False, "labelStyle": "engraved", "gfMagnets": False, "partIds": True},
+                  "hollow": False, "labelStyle": "engraved", "gfMagnets": False, "gfScrews": False, "partIds": True},
         "surfaces": {"floor": [], "lid": []}, "surface": "floor",
         "custom": [],
     }

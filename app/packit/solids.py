@@ -390,6 +390,11 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         if doc.plate.get("gfMagnets"):
             ft = ft - union([magnet_holes(*f) for f in feet])
         solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
+        if doc.plate.get("gfScrews"):
+            sc = [screw_holes(*f) for f in feet]
+            sc = [x for x in sc if x is not None]
+            if sc:
+                solid = solid - union(sc)
     return solid
 
 
@@ -449,6 +454,19 @@ def magnet_holes(x, y, w, d):
     if k < 6:
         return None
     r, dp = MAGNET
+    return union([prism(cs_circle(cx + sx * k, cy + sy * k, r), -0.01, dp) for sx in (-1, 1) for sy in (-1, 1)])
+
+
+SCREW = (1.6, 6.0)         # an M3 screw hole up into the foot, in the middle of each magnet hole
+
+
+def screw_holes(x, y, w, d):
+    """Four M3 screw holes under a Gridfinity foot, where the magnet holes are, to screw bins to the plate."""
+    cx, cy = x + w / 2, y + d / 2
+    k = min(13.0, w / 2 - 5, d / 2 - 5)
+    if k < 6:
+        return None
+    r, dp = SCREW
     return union([prism(cs_circle(cx + sx * k, cy + sy * k, r), -0.01, dp) for sx in (-1, 1) for sy in (-1, 1)])
 
 

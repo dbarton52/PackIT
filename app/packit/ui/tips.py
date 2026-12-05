@@ -6,6 +6,7 @@ rests on the control, from (in order): the window it is in plus its row label, i
 text, or its placeholder. install() hooks this into the application; resolve() is what tests check."""
 
 import re
+import traceback
 
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFormLayout, QGridLayout,
@@ -144,6 +145,16 @@ def action_tip(a, win=""):
 
 class _Filter(QObject):
     def eventFilter(self, obj, ev):
+        # This filter sees every event in the app. An error raised by other Python code while Qt handled an
+        # event (such as a 3D driver error in paintGL) can surface here; report it and carry on, as Qt would
+        # without the filter, instead of letting it unwind through whatever started the event.
+        try:
+            return self._filter(obj, ev)
+        except Exception:
+            traceback.print_exc()
+            return False
+
+    def _filter(self, obj, ev):
         if ev.type() == QEvent.ToolTip and isinstance(obj, QWidget):
             if isinstance(obj, QMenu):
                 a = obj.actionAt(ev.pos())

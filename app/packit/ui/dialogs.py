@@ -67,7 +67,7 @@ def all_profiles(settings):
     return [dict(p) for p in M.PROFILES] + saved_profiles(settings)
 
 
-NAMES = {"W": "inside width", "D": "inside depth", "H": "inside height", "r": "corner radius", "lid": "lid depth",
+NAMES = {"Wt": "width at the rim", "Dt": "depth at the rim", "W": "inside width", "D": "inside depth", "H": "inside height", "r": "corner radius", "lid": "lid depth",
          "t": "plate thickness", "clr": "gap to the walls", "grid": "peg spacing", "riser": "leg height",
          "bedx": "bed width", "bedy": "bed depth"}
 
@@ -117,9 +117,22 @@ class BoxDialog(QDialog):
             self.f[k] = le
             g.addWidget(QLabel(t), 2 + i // 2, (i % 2) * 2)
             g.addWidget(le, 2 + i // 2, (i % 2) * 2 + 1)
+        for i, (k, t, tip) in enumerate((
+                ("Wt", "Width at the rim", "Inside width at the top. Bigger than the floor width for a tub with "
+                                           "sloped sides; the same for straight sides."),
+                ("Dt", "Depth at the rim", "Inside depth at the top. Bigger than the floor depth for a tub with "
+                                           "sloped sides; the same for straight sides."))):
+            le = LenEdit(doc, b.get(k) or b[k[0]])
+            le.setToolTip(tip)
+            self.f[k] = le
+            le._first = le.e.text()
+            g.addWidget(QLabel(t), 5, i * 2)
+            g.addWidget(le, 5, i * 2 + 1)
         for row in range(g.rowCount()):
             g.setRowMinimumHeight(row, 32)
         v.addLayout(g)
+        v.addWidget(_hint("Plastic tubs are often wider at the rim than at the floor. Holders stay straight; "
+                          "lift-out trays higher up are made bigger to follow the walls."))
         if b.get("shape"):
             v.addWidget(_hint("This box has a custom footprint with %d corners. A new width or depth stretches it to "
                               "match; corner radius only applies to rectangles." % len(b["shape"])))
@@ -147,6 +160,10 @@ class BoxDialog(QDialog):
             g.addWidget(le, i // 2, (i % 2) * 2 + 1)
         self.round = QCheckBox("Round holder sizes up to whole peg squares")
         self.round.setChecked(P["roundGrid"])
+        self.split = QCheckBox("Split holders bigger than the bed into pieces")
+        self.split.setChecked(P.get("splitBig", True))
+        self.split.setToolTip("A holder too long or wide for your printer is cut into pieces that fit, joined "
+                              "with clips. Off: it is marked as too big to print.")
         self.clips = QCheckBox("Clip touching holders together")
         self.clips.setChecked(P["clips"])
         self.clips.setToolTip("A small dog-bone clip sits flush in a slot across each seam between touching holders")
@@ -180,6 +197,7 @@ class BoxDialog(QDialog):
         self.joint.setCurrentIndex(0 if P["joint"] == "dovetail" else 1)
         g.addWidget(self.joint, 1, 1, 1, 3)
         v.addLayout(g)
+        v.addWidget(self.split)
         v.addWidget(_hint("Plates bigger than the bed are split into tiles that lock together."))
         self.err = QLabel("")
         self.err.setObjectName("Warn")
@@ -265,7 +283,10 @@ class BoxDialog(QDialog):
                   (v["bedx"] >= 80 and v["bedy"] >= 80, "The print bed should be at least %s each way." %
                    M.with_unit(self.d, 80)),
                   (0 <= v["riser"] <= 150, "Legs should be under %s." % M.with_unit(self.d, 150)),
-                  (0 <= v["lid"] < v["H"], "The lid depth should be less than the box height.")]
+                  (0 <= v["lid"] < v["H"], "The lid depth should be less than the box height."),
+                  (v["W"] * 0.7 <= (v.get("Wt") or v["W"]) <= v["W"] + v["H"] and
+                   v["D"] * 0.7 <= (v.get("Dt") or v["D"]) <= v["D"] + v["H"],
+                   "The rim size should be close to the floor size: walls can lean out, but not more than 45°.")]
         for ok, msg in checks:
             if not ok:
                 self.err.setText(msg)
@@ -288,6 +309,17 @@ class BoxDialog(QDialog):
             doc.scale_shape(v["W"], v["D"])
         b.update(W=round(v["W"], 2), D=round(v["D"], 2), H=round(v["H"], 2), r=round(v["r"], 2), lid=round(v["lid"], 2))
         b["name"] = self.name.text().strip() or nb.get("name") or "My box"
+        for k, base in (("Wt", "W"), ("Dt", "D")):
+            # a rim size left as it was follows a new floor size; one the same as the floor means straight walls
+            le = self.f[k]
+            rim = v.get(k) or v[base]
+            if le.e.text() == le._first and abs((nb.get(k) or nb[base]) - nb[base]) < .01:
+                rim = v[base]
+            b[k] = None if abs(rim - v[base]) < .01 else round(rim, 2)
+        P.update(splitBig=self.split.isChecked())
+        for t in doc.d.get("trays", []):
+            t.pop("spots", None)          # legs find new spots on the changed box
+        doc._leg_cache.clear()
         P.update(t=v["t"], clr=v["clr"], grid=v["grid"], riser=v["riser"], mount=self._mount,
                  roundGrid=self.round.isChecked(), clips=self.clips.isChecked(), joint=self.joint.currentData(),
                  gfSide=self.gf_side.currentData())
@@ -364,7 +396,13 @@ class ExportDialog(QDialog):
         self.lid = QCheckBox("Lid organiser")
         self.lid.setChecked(settings.value("export/lid", "true") == "true" and bool(doc.box["lid"]))
         self.lid.setEnabled(bool(doc.box["lid"]) and bool(doc.holders("lid")))
+        self.trays = QCheckBox("Lift-out trays")
+        self.trays.setChecked(settings.value("export/trays", "true") == "true" and bool(doc.d.get("trays")))
+        self.trays.setEnabled(bool(doc.d.get("trays")))
+        self.trays.setToolTip("Every lift-out tray: its floor, rim and legs, and the holders on it")
+        self.trays_keys = [t["key"] for t in doc.d.get("trays", [])]
         row.addWidget(self.floor)
+        row.addWidget(self.trays)
         row.addWidget(self.lid)
         row.addStretch(1)
         v.addLayout(row)
@@ -419,7 +457,7 @@ class ExportDialog(QDialog):
             self.err.show()
             return
         if not self.surfaces():
-            self.err.setText("Pick the box floor, the lid, or both.")
+            self.err.setText("Pick the box floor, the trays, the lid, or a mix.")
             self.err.show()
             return
         if not self.folder.text().strip():
@@ -432,6 +470,7 @@ class ExportDialog(QDialog):
         s.setValue("export/csv", "true" if self.csv.isChecked() else "false")
         s.setValue("export/floor", "true" if self.floor.isChecked() else "false")
         s.setValue("export/lid", "true" if self.lid.isChecked() else "false")
+        s.setValue("export/trays", "true" if self.trays.isChecked() else "false")
         s.setValue("export/folder", self.folder.text().strip())
         self.accept()
 
@@ -439,6 +478,8 @@ class ExportDialog(QDialog):
         out = []
         if self.floor.isChecked():
             out.append("floor")
+        if self.trays.isChecked() and self.trays.isEnabled():
+            out += self.trays_keys
         if self.lid.isChecked() and self.lid.isEnabled():
             out.append("lid")
         return tuple(out)

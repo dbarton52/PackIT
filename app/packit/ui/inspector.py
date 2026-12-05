@@ -158,14 +158,22 @@ class Inspector(QWidget):
         doc = self.host.doc
         d, b, P = doc.d, doc.box, doc.plate
         lid = doc.surface == "lid"
-        self.title.setText("Lid organiser" if lid else "Box floor")
+        self.title.setText(doc.surface_name())
         body, lay = self._body()
         u = lambda v: M.with_unit(d, v)
+        if doc.is_tray():
+            self._tray(lay)
         sec = Section(b.get("name") or "Box", "sum-box")
-        sec.add(None, self._kv([
-            ("Inside", "%s × %s × %s" % (M.to_units(d, b["W"]), M.to_units(d, b["D"]), u(b["H"]))),
-            ("Footprint", ("Custom, %d corners" % len(b["shape"])) if b.get("shape") else "Rectangle, %s corners" % u(b["r"])),
-            ("Lid depth", u(b["lid"]) if b["lid"] else "No lid organiser")]))
+        rows = [("Inside", "%s × %s × %s" % (M.to_units(d, b["W"]), M.to_units(d, b["D"]), u(b["H"])))]
+        sx, sy = doc.slope()
+        if abs(sx) > 1e-4 or abs(sy) > 1e-4:
+            W2, D2 = doc.box_size("lid")
+            rows.append(("At the rim", "%s × %s, sloped walls" % (M.to_units(d, W2), u(D2))))
+        rows += [("Footprint", ("Custom, %d corners" % len(b["shape"])) if b.get("shape") else
+                  "Rectangle, %s corners" % u(b["r"])),
+                 ("Lid depth", u(b["lid"]) if b["lid"] else "No lid organiser"),
+                 ("Trays", "%d lift-out" % len(d["trays"]) if d["trays"] else "None")]
+        sec.add(None, self._kv(rows))
         sec.add(None, self._buttons([("foot", "Edit footprint", lambda: self.host.set_foot(True), None),
                                      ("box", "Box settings…", lambda: self.host.command("box"), None)]))
         lay.addWidget(sec)
@@ -373,6 +381,89 @@ class Inspector(QWidget):
             ("plus", "Save to my holders", lambda: host.command("savepreset"), None),
             ("del", "Delete", lambda: host.command("delete"), "Danger")]))
         self._set(body, lay)
+
+    def _tray(self, lay):
+        """Settings of the lift-out tray being laid out."""
+        host, doc = self.host, self.host.doc
+        d, t = doc.d, doc.tray()
+        u = lambda v: M.with_unit(d, v)
+        key = t["key"]
+
+        def change(fn):
+            def apply():
+                fn(doc.tray(key))
+                doc._leg_cache.clear()
+            host.mutate(apply)
+
+        sec = Section("Lift-out tray", "tray")
+        name = QLineEdit(t["name"])
+        name.setToolTip("The tray's name, shown on its button above the plan and in the print list")
+        name.editingFinished.connect(lambda: name.text().strip() and name.text().strip() != t["name"] and
+                                     change(lambda x, v=name.text().strip(): x.update(name=v)))
+        sec.add("Name", name)
+        z = LenEdit(doc, t["z"])
+        z.setToolTip("How high the underside of the tray sits above the box floor. The legs are cut to match.")
+        low = doc.below(key)
+        lowz = doc.surface_z(low)
+
+        def set_z(v):
+            if v is None or v == "bad":
+                return self.host.say("Enter a height, for example 120 or 4 3/4 in.", True)
+            if not (lowz + 20 <= v <= doc.box["H"] - 10):
+                return self.host.say("The tray needs to sit between %s and %s above the floor." % (
+                    u(lowz + 20), u(doc.box["H"] - 10)), True)
+            change(lambda x, v=v: x.update(z=round(v, 2)))
+            doc._rename_trays()
+        z.committed.connect(set_z)
+        sec.add("Height above floor", z)
+        rim = LenEdit(doc, t["rim"])
+        rim.setToolTip("Height of the wall round the tray's edge, above its floor")
+        rim.committed.connect(lambda v: v not in (None, "bad") and change(lambda x, v=v: x.update(
+            rim=max(3.0, min(80.0, v)))))
+        sec.add("Rim height", rim)
+        cb = QCheckBox("Handles on the left and right")
+        cb.setToolTip("Raised tabs with a finger slot on the two short sides, to lift the tray out")
+        cb.setChecked(bool(t.get("handles", True)))
+        cb.toggled.connect(lambda on: change(lambda x: x.update(handles=on)))
+        sec.add(None, cb)
+        cb = QCheckBox("Stands on legs")
+        cb.setToolTip("Posts down to the layer below hold the tray at its height. Turn off if it rests on a ledge "
+                      "in the box.")
+        cb.setChecked(bool(t.get("legs", True)))
+        cb.toggled.connect(lambda on: change(lambda x: x.update(legs=on)))
+        sec.add(None, cb)
+        W, D = doc.box_size()
+        T = doc.plate["t"]
+        spots = doc.leg_spots(key) if t.get("legs", True) else []
+        room = doc.surface_height()
+        tops = T + t["rim"] + (24.0 if t.get("handles", True) else 0.0)
+        rows = [("Outside", "%s × %s" % (M.to_units(d, W - 2 * doc.plate["clr"]), u(D - 2 * doc.plate["clr"]))),
+                ("Room above", u(room))]
+        if spots:
+            rows.append(("Legs", "%d, %s long" % (len(spots), u(t["z"] - doc.base_z(low)))))
+        g = doc.grow()
+        if g[0] > 0.3 or g[1] > 0.3:
+            rows.append(("Wider than floor", "%s each side" % u(max(g))))
+        sec.add(None, self._kv(rows))
+        if tops > room:
+            sec.add(None, self._note("The rim%s reaches <b>%s</b> above the tray floor, past the %s of room. Lower "
+                                     "the rim or raise the layer above." % (
+                                         " and handles" if t.get("handles", True) else "", u(tops), u(room)), True))
+        bad = [h for h in doc.holders(low) if not doc.fits(h, low)]
+        if bad and spots:
+            sec.add(None, self._note("%d holder%s on %s sit where the legs stand." % (
+                len(bad), "" if len(bad) == 1 else "s", doc.surface_name(low)), True))
+        sec.note("Grey squares on %s show where the legs stand. Holders there turn red." % doc.surface_name(low))
+
+        def free():
+            out = {}
+            host.mutate(lambda: out.update(n=doc.free_leg_spots(key)))
+            host.say("Legs moved to free spots." if not out["n"] else
+                     "%d leg%s still sit on a holder below: make room near the edge." % (
+                         out["n"], "" if out["n"] == 1 else "s"), bool(out["n"]))
+        sec.add(None, self._buttons([("rotate", "Find free spots for legs", free, None),
+                                     ("del", "Remove tray", lambda: host.command("deltray"), "Danger")]))
+        lay.addWidget(sec)
 
     def _sizes(self, sec, h, change):
         """Graduated sizes: a set to start from, the size list, clearance, wall and size marks."""

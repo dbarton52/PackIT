@@ -96,7 +96,11 @@ class MainWindow(QMainWindow):
         A("trace", "&Trace a tool outline…", "Ctrl+T", "trace", "Make a holder shaped like your tool (Ctrl+T)")
         A("plan", "&Plan view", "1", "plan")
         A("3d", "&3D preview", "2", "cube")
-        A("surface", "Switch floor / &lid", "L")
+        A("surface", "Next &layer (floor, trays, lid)", "L")
+        A("layerup", "Layer a&bove", "PgUp")
+        A("layerdown", "Layer &below", "PgDown")
+        A("addtray", "&Add a lift-out tray", "Ctrl+Shift+T")
+        A("deltray", "&Remove this tray…")
         A("zoomin", "Zoom &in", ["Ctrl++", "Ctrl+="])
         A("zoomout", "Zoom &out", "Ctrl+-")
         A("zoomfit", "&Fit box to window", "Ctrl+0")
@@ -132,7 +136,7 @@ class MainWindow(QMainWindow):
         for k in ("undo", "redo", None, "dup", "rotate", "delete", None, "trace", "savepreset"):
             e.addSeparator() if k is None else e.addAction(a[k])
         v = mb.addMenu("&View")
-        for k in ("plan", "3d", "surface", None, "zoomin", "zoomout", "zoomfit"):
+        for k in ("plan", "3d", "surface", "layerup", "layerdown", None, "zoomin", "zoomout", "zoomfit"):
             v.addSeparator() if k is None else v.addAction(a[k])
         v.addSeparator()
         sw = v.addAction("Basic 3D rendering (for older graphics drivers)")
@@ -140,7 +144,7 @@ class MainWindow(QMainWindow):
         sw.setChecked(self.settings.value("app/softwareGL", "false") == "true")
         sw.toggled.connect(self._software_gl)
         bx = mb.addMenu("&Box")
-        for k in ("box", "foot", None, "reset"):
+        for k in ("box", "foot", None, "addtray", "deltray", None, "reset"):
             bx.addSeparator() if k is None else bx.addAction(a[k])
         h = mb.addMenu("&Help")
         h.addAction(a["keys"])
@@ -225,11 +229,20 @@ class MainWindow(QMainWindow):
         self.viewseg.setFixedWidth(120)
         self.viewseg.changed.connect(lambda v: self.command(v))
         bh.addWidget(self.viewseg)
-        self.surfseg = Seg([("floor", "Box floor"), ("lid", "Lid organiser")], "floor")
-        self.surfseg.setFixedWidth(220)
-        self.surfseg.setToolTip("Lay out the floor of the box, or the organiser inside the lid (Tab)")
-        self.surfseg.changed.connect(self.set_surface)
-        bh.addWidget(self.surfseg)
+        self.surfbox = QWidget()
+        self.surfbox_lay = QHBoxLayout(self.surfbox)
+        self.surfbox_lay.setContentsMargins(0, 0, 0, 0)
+        self.surfbox_lay.setSpacing(6)
+        self.surfseg = None
+        self._surf_key = None
+        self.addtray_btn = QToolButton()
+        self.addtray_btn.setText("+ Tray")
+        self.addtray_btn.setToolTip("Add a lift-out tray above the floor, standing on legs. In a tub with sloped "
+                                    "sides, each tray is made bigger to match the walls at its height.")
+        self.addtray_btn.clicked.connect(lambda: self.command("addtray"))
+        bh.addWidget(self.surfbox)
+        bh.addWidget(self.addtray_btn)
+        self._fill_surfaces()
         self.plateinfo = QLabel()
         self.plateinfo.setObjectName("Hint")
         self.plateinfo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -513,9 +526,7 @@ class MainWindow(QMainWindow):
             le.e.setText(M.to_units(d, d["box"][k]))
             le._start = le.e.text()
         self._fill_profiles()
-        lid = bool(d["box"]["lid"])
-        self.surfseg.setEnabled(lid)
-        self.surfseg.set(doc.surface)
+        self._fill_surfaces()
         nx, ny, _, _ = doc.tiles()
         P = d["plate"]
         if P["mount"] == "loose":
@@ -540,6 +551,24 @@ class MainWindow(QMainWindow):
             self._refresh_panels()
         else:
             self._later.start()
+
+    def _fill_surfaces(self):
+        """The layer buttons above the plan: the floor, each tray, the lid."""
+        doc = self.doc
+        opts = [(k, doc.surface_name(k)) for k in doc.surfaces()]
+        key = json.dumps(opts)
+        if key != self._surf_key:
+            self._surf_key = key
+            if self.surfseg is not None:
+                self.surfseg.setParent(None)
+                self.surfseg.deleteLater()
+            self.surfseg = Seg(opts, doc.surface)
+            self.surfseg.setFixedWidth(min(560, 112 * len(opts)))
+            self.surfseg.setToolTip("Pick the layer to lay out: the box floor, a lift-out tray, or the organiser "
+                                    "inside the lid (L)")
+            self.surfseg.changed.connect(self.set_surface)
+            self.surfbox_lay.addWidget(self.surfseg)
+        self.surfseg.set(doc.surface)
 
     def _fill_profiles(self):
         cb = self.profile
@@ -567,7 +596,8 @@ class MainWindow(QMainWindow):
         self.acts["delete"].setEnabled(has or self.foot)
         self.acts["undo"].setEnabled(bool(self.undo_stack))
         self.acts["redo"].setEnabled(bool(self.redo_stack))
-        self.acts["surface"].setEnabled(bool(self.doc.box["lid"]))
+        self.acts["surface"].setEnabled(len(self.doc.surfaces()) > 1)
+        self.acts["deltray"].setEnabled(self.doc.is_tray())
 
     def _update_status(self):
         doc, d = self.doc, self.doc.d
@@ -575,15 +605,19 @@ class MainWindow(QMainWindow):
         self.s_count.setText("%d holder%s" % (n, "" if n == 1 else "s"))
         hs = doc.holders()
         area = sum(doc.rect(h)[2] * doc.rect(h)[3] for h in hs)
-        where = "Lid" if doc.surface == "lid" else "Floor"
+        where = doc.surface_name()
         txt = "%s: %d%% covered" % (where, round(100 * area / max(1.0, doc.plate_area())))
         bad = doc.problems()
         nb = sum(1 for _, why in bad if why == "won't fit")
         nw = len(bad) - nb
         if nb:
             txt += " · %d don't fit" % nb
-        if nw:
-            txt += " · %d hit the lid" % nw
+        nh = sum(1 for _, why in bad if why == "hits the lid")
+        nt = sum(1 for _, why in bad if why == "too big to print")
+        if nh:
+            txt += " · %d too tall" % nh
+        if nt:
+            txt += " · %d too big to print" % nt
         self.s_cover.setText(txt)
         self.s_unit.setText("millimetres" if d["units"] == "mm" else "inches")
 
@@ -703,7 +737,7 @@ class MainWindow(QMainWindow):
 
     def _report_fit(self):
         doc = self.doc
-        bad = sum(1 for s in ("floor", "lid") for h in doc.holders(s) if not doc.fits(h, s))
+        bad = sum(1 for s in doc.surfaces() for h in doc.holders(s) if not doc.fits(h, s))
         if bad:
             self.say("%d holder%s no longer fit and are outlined in red. Move or resize them." %
                      (bad, "" if bad == 1 else "s"), True)
@@ -751,9 +785,16 @@ class MainWindow(QMainWindow):
         doc.d["surface"] = s
         self.sel = None
         self.view3d._framed = None
+        self.plate.fit()
         self.refresh(panels_now=True)
-        self.say("Laying out the lid organiser, seen from above with the lid open." if s == "lid" else
-                 "Laying out the box floor.")
+        if s == "lid":
+            self.say("Laying out the lid organiser, seen from above with the lid open.")
+        elif doc.is_tray(s):
+            t = doc.tray(s)
+            self.say("Laying out %s, %s above the floor. Grey squares on the layer below are where its legs "
+                     "stand." % (t["name"], M.with_unit(doc.d, t["z"])))
+        else:
+            self.say("Laying out the box floor.")
 
     def set_foot(self, on):
         if on and self.views.currentIndex() != 0:
@@ -814,7 +855,7 @@ class MainWindow(QMainWindow):
         if self.mutate(apply):
             self.plate.foot_sel = None
             self._later.start()
-            bad = sum(1 for s in ("floor", "lid") for h in doc.holders(s) if not doc.fits(h, s))
+            bad = sum(1 for s in doc.surfaces() for h in doc.holders(s) if not doc.fits(h, s))
             self.say("%d holder%s no longer fit the new shape and are outlined in red." % (bad, "" if bad == 1 else "s")
                      if bad else "Footprint changed. Everything still fits.", bool(bad))
 
@@ -909,7 +950,48 @@ class MainWindow(QMainWindow):
             if name == "plan":
                 self.plate.setFocus()
         elif name == "surface":
-            self.set_surface("lid" if doc.surface == "floor" else "floor")
+            order = doc.surfaces()
+            self.set_surface(order[(order.index(doc.surface) + 1) % len(order)] if doc.surface in order else "floor")
+        elif name in ("layerup", "layerdown"):
+            order = doc.surfaces()
+            i = order.index(doc.surface) if doc.surface in order else 0
+            i = min(len(order) - 1, i + 1) if name == "layerup" else max(0, i - 1)
+            self.set_surface(order[i])
+        elif name == "addtray":
+            if self.foot:
+                self.set_foot(False)
+            out = {}
+
+            def apply():
+                t = doc.add_tray()
+                out["t"] = t
+            self.mutate(apply)
+            t = out["t"]
+            self.set_surface(t["key"])
+            bad = sum(1 for h in doc.holders(doc.below(t["key"])) if not doc.fits(h, doc.below(t["key"])))
+            self.say("Added %s, %s above the floor%s.%s" % (
+                t["name"], M.with_unit(doc.d, t["z"]),
+                ", %s bigger each way to follow the sloped walls" % M.with_unit(doc.d, 2 * doc.grow(t["key"])[0])
+                if doc.grow(t["key"])[0] > 0.5 else "",
+                " %d holder%s below sit where its legs stand: move them or the legs." % (bad, "" if bad == 1 else "s")
+                if bad else ""), bool(bad))
+        elif name == "deltray":
+            if not doc.is_tray():
+                return self.say("Switch to a tray first.", True)
+            t = doc.tray()
+            n = len(doc.holders())
+            if n:
+                r = QMessageBox.question(self, "Remove %s" % t["name"], "Remove %s and the %d holder%s on it? "
+                                         "Ctrl+Z brings it back." % (t["name"], n, "" if n == 1 else "s"),
+                                         QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+                if r != QMessageBox.Yes:
+                    return
+            key = t["key"]
+            self.mutate(lambda: doc.remove_tray(key))
+            self.sel = None
+            self.plate.fit()
+            self.refresh(panels_now=True)
+            self.say("Removed %s." % t["name"])
         elif name == "zoomin":
             self.plate.set_zoom(self.plate.zoom * 1.25)
         elif name == "zoomout":

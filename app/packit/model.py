@@ -6,6 +6,7 @@ the front (down the screen), origin at the back-left corner of the base plate.
 A holder's (x, y) is its back-left corner.
 """
 
+import contextlib
 import copy
 import json
 import math
@@ -20,6 +21,9 @@ PLATE_GAP = 0.5       # gap between holders sized to the peg grid
 CLIP_GAP = 1.2        # holders closer than this get clips
 CLIP_MIN = 18.0       # shortest shared edge that gets a clip
 BED_MARGIN = 4.0      # room left on the print bed around a part
+TRAY_RIM = 3.0        # wall round the edge of a lift-out tray
+TRAY_LEG = 14.0       # square post a tray stands on
+TRAY_DEFAULTS = {"name": "Tray", "z": 100.0, "rim": 15.0, "handles": True, "legs": True}
 
 # Gridfinity (the open standard by Zack Freedman): 42 mm cells, 7 mm height units
 GF = 42.0             # cell pitch
@@ -492,7 +496,8 @@ class Doc:
     """Wraps the JSON-able document dict with the layout rules."""
 
     def __init__(self, data=None):
-        self._gf_key, self._gf_cache = None, []
+        self._gf_cache = {}
+        self._leg_cache = {}
         self.d = data or default_doc()
         self._normalize()
 
@@ -517,14 +522,18 @@ class Doc:
             d["plate"].setdefault(k, copy.deepcopy(v))
         for k, v in default_doc()["box"].items():
             d["box"].setdefault(k, copy.deepcopy(v))
-        for s in ("floor", "lid"):
+        d.setdefault("trays", [])
+        for s in ["floor", "lid"] + [t["key"] for t in d["trays"]]:
             d["surfaces"].setdefault(s, [])
             for h in d["surfaces"][s]:
                 h.setdefault("rot", 0)
                 h.setdefault("label", "")
                 h.setdefault("through", False)
                 h.setdefault("up", 0.0)
-        if d.get("surface") not in ("floor", "lid") or (d["surface"] == "lid" and not d["box"]["lid"]):
+        for t in d["trays"]:
+            for k, v in TRAY_DEFAULTS.items():
+                t.setdefault(k, v)
+        if d.get("surface") not in self.surfaces() or (d["surface"] == "lid" and not d["box"]["lid"]):
             d["surface"] = "floor"
 
     def snapshot(self):
@@ -538,11 +547,254 @@ class Doc:
     def holders(self, surface=None):
         return self.d["surfaces"][surface or self.surface]
 
+    def surfaces(self, with_lid=True):
+        """Every surface that holds holders, bottom to top: the floor, lift-out trays, the lid."""
+        out = ["floor"] + [t["key"] for t in sorted(self.d.get("trays", []), key=lambda t: t["z"])]
+        if with_lid and self.box["lid"]:
+            out.append("lid")
+        return out
+
     def all_holders(self):
-        return self.d["surfaces"]["floor"] + self.d["surfaces"]["lid"]
+        return [h for s in self.d["surfaces"] for h in self.d["surfaces"][s]]
 
     def surface_of(self, h):
-        return "lid" if any(x is h for x in self.d["surfaces"]["lid"]) else "floor"
+        for s, hs in self.d["surfaces"].items():
+            if any(x is h for x in hs):
+                return s
+        return "floor"
+
+    @contextlib.contextmanager
+    def on(self, surface):
+        """Work on another surface for a moment (its footprint, grid and cells)."""
+        cur = self.d["surface"]
+        if surface:
+            self.d["surface"] = surface
+        try:
+            yield self
+        finally:
+            self.d["surface"] = cur
+
+    # -- lift-out trays
+    def tray(self, surface=None):
+        s = surface or self.surface
+        return next((t for t in self.d.get("trays", []) if t["key"] == s), None)
+
+    def is_tray(self, surface=None):
+        return self.tray(surface) is not None
+
+    def surface_name(self, surface=None):
+        s = surface or self.surface
+        if s == "floor":
+            return "Box floor"
+        if s == "lid":
+            return "Lid organiser"
+        t = self.tray(s)
+        return t["name"] if t else s
+
+    def surface_z(self, surface=None):
+        """Height of a surface's underside above the box floor."""
+        s = surface or self.surface
+        if s == "lid":
+            return self.box["H"]
+        t = self.tray(s)
+        return t["z"] if t else 0.0
+
+    def below(self, surface=None):
+        """The surface a tray stands on (its legs land there), or None."""
+        s = surface or self.surface
+        order = self.surfaces(False)
+        if s not in order or s == "floor":
+            return None
+        return order[order.index(s) - 1]
+
+    def above(self, surface=None):
+        """The tray standing on this surface, or None."""
+        s = surface or self.surface
+        order = self.surfaces(False)
+        if s not in order:
+            return None
+        i = order.index(s)
+        return order[i + 1] if i + 1 < len(order) else None
+
+    def add_tray(self, z=None):
+        n = 1 + max([0] + [int(t["key"][1:]) for t in self.d["trays"] if t["key"][1:].isdigit()])
+        key = "t%d" % n
+        if z is None:
+            top = self.surfaces(False)[-1]
+            base = self.surface_z(top)
+            tallest = max([self.stack(h, top)["total"] for h in self.holders(top)] or [0.0])
+            z = min(self.box["H"] - max(60.0, self.plate["t"] + TRAY_DEFAULTS["rim"] + 40.0),
+                    base + max(tallest + 6.0, 40.0))
+        t = dict(TRAY_DEFAULTS, key=key, name="Tray %d" % len(self.d["trays"] + [0]), z=round(max(10.0, z), 1))
+        self.d["trays"].append(t)
+        self.d["surfaces"][key] = []
+        self._rename_trays()
+        self.free_leg_spots(key)
+        return t
+
+    def remove_tray(self, key):
+        self.d["trays"] = [t for t in self.d["trays"] if t["key"] != key]
+        self.d["surfaces"].pop(key, None)
+        if self.d["surface"] == key:
+            self.d["surface"] = "floor"
+        self._rename_trays()
+
+    def _rename_trays(self):
+        for i, t in enumerate(sorted(self.d["trays"], key=lambda t: t["z"])):
+            if re.fullmatch(r"Tray \d+", t.get("name", "")):
+                t["name"] = "Tray %d" % (i + 1)
+
+    def leg_spots(self, tray_key):
+        """Where a tray's legs stand, in the plan coordinates of the surface below:
+        [{"x","y","r"(keep-out rect x, y, w, d)}]. Holders below can't sit on these spots."""
+        t = self.tray(tray_key)
+        low = self.below(tray_key)
+        if t is None or low is None:
+            return []
+        key = json.dumps([self.box, self.plate, t, low, self.surface_z(low),
+                          [self.surface_z(x) for x in self.surfaces(False)]], sort_keys=True)
+        if self._leg_cache.get(tray_key, (None,))[0] == key:
+            return self._leg_cache[tray_key][1]
+        out = []
+        with self.on(low):
+            pw, pd = self.plate_size()
+            P = self.plate_poly()
+            m = TRAY_LEG / 2 + 6.0 + max(0.0, self.box["r"] - self.plate["clr"]) * 0.35
+            if t.get("spots"):
+                raw = [tuple(q) for q in t["spots"]]
+            elif self.box.get("shape"):
+                raw = [(x, y) for x, y in PL.offset(P, -m)]
+            else:
+                raw = [(m, m), (pw - m, m), (pw - m, pd - m), (m, pd - m)]
+            pts = []
+            for i, a in enumerate(raw):
+                pts.append(a)
+                if t.get("spots"):
+                    continue
+                b = raw[(i + 1) % len(raw)]
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                k = int(L // 320)
+                for q in range(1, k + 1):
+                    f = q / (k + 1)
+                    pts.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+            cells = self.gf_cells() if self.gf_on() else []
+            used = []
+            for x, y in pts:
+                if self.gf_on():
+                    c = min((c for c in cells if c["full"]), default=None,
+                            key=lambda c: math.hypot(c["x"] + c["w"] / 2 - x, c["y"] + c["d"] / 2 - y))
+                    if c is None:
+                        continue
+                    x, y = c["x"] + c["w"] / 2, c["y"] + c["d"] / 2
+                    r = (c["x"], c["y"], c["w"], c["d"])
+                else:
+                    if self.grid_on():
+                        g = self.grid_points()
+                        if g:
+                            x, y = min(g, key=lambda q: math.hypot(q[0] - x, q[1] - y))
+                    e = TRAY_LEG / 2 + 1.0
+                    r = (x - e, y - e, 2 * e, 2 * e)
+                if any(abs(x - u) < 1 and abs(y - v) < 1 for u, v, _ in used):
+                    continue
+                if not PL.rect_inside(P, *r) and not self.gf_on():
+                    continue
+                used.append((x, y, r))
+            ox, oy = self.origin()
+        with self.on(tray_key):
+            tx, ty = self.origin()
+            TP = self.plate_poly()
+            for x, y, r in used:
+                # the leg's top must land under the tray's usable floor
+                if PL.contains(TP, x + ox - tx, y + oy - ty):
+                    out.append({"x": round(x, 2), "y": round(y, 2), "r": tuple(round(v, 2) for v in r),
+                                "tx": round(x + ox - tx, 2), "ty": round(y + oy - ty, 2)})
+        self._leg_cache[tray_key] = (key, out)
+        return out
+
+    def free_leg_spots(self, tray_key):
+        """Move a tray's legs to the nearest spots, along the edge of the surface below, that no holder
+        covers. Stores them on the tray. Returns how many legs still sit on a holder."""
+        t = self.tray(tray_key)
+        low = self.below(tray_key)
+        if t is None or low is None:
+            return 0
+        t.pop("spots", None)
+        self._leg_cache.pop(tray_key, None)
+        want = self.leg_spots(tray_key)
+        with self.on(low):
+            pw, pd = self.plate_size()
+            P = self.plate_poly()
+            obs = [self.rect(h) for h in self.holders()] + [tuple(k["r"]) for k in self.d.get("keepclear", {}).get(low, [])]
+            e = (GF / 2 if self.gf_on() else TRAY_LEG / 2 + 1.0)
+            m = e + 5.0 + max(0.0, self.box["r"] - self.plate["clr"]) * 0.35
+            ring = []
+            k = 0.0
+            per = [((m, m), (pw - m, m)), ((pw - m, m), (pw - m, pd - m)), ((pw - m, pd - m), (m, pd - m)),
+                   ((m, pd - m), (m, m))]
+            for a, b in per:
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                n = max(1, int(L // 4))
+                for q in range(n):
+                    ring.append((a[0] + (b[0] - a[0]) * q / n, a[1] + (b[1] - a[1]) * q / n))
+            # plus a second ring further in, for crowded edges
+            ring += [(x * 0.8 + pw * 0.1, y * 0.8 + pd * 0.1) for x, y in ring[::2]]
+
+            gp = self.grid_points() if self.grid_on() else []
+            cells = [c for c in self.gf_cells() if c["full"]] if self.gf_on() else []
+
+            def snap(x, y):
+                if cells:
+                    c = min(cells, key=lambda c: math.hypot(c["x"] + c["w"] / 2 - x, c["y"] + c["d"] / 2 - y))
+                    return c["x"] + c["w"] / 2, c["y"] + c["d"] / 2
+                if gp:
+                    return min(gp, key=lambda q: math.hypot(q[0] - x, q[1] - y))
+                return x, y
+
+            def free(x, y):
+                x, y = snap(x, y)
+                r = (x - e, y - e, 2 * e, 2 * e)
+                return PL.rect_inside(P, *r) and not any(self.overlap(r, o) for o in obs)
+            spots, bad = [], 0
+            for sp in want:
+                x, y = sp["x"], sp["y"]
+                if free(x, y):
+                    spots.append((x, y))
+                    continue
+                c = sorted(ring, key=lambda q: math.hypot(q[0] - x, q[1] - y))
+                got = next((q for q in c if free(*q) and all(math.hypot(q[0] - u, q[1] - v) > 2 * e + 4
+                                                             for u, v in spots)), None)
+                if got is None:
+                    spots.append((x, y))
+                    bad += 1
+                else:
+                    spots.append(got)
+        t["spots"] = [[round(x, 2), round(y, 2)] for x, y in spots]
+        self._leg_cache.pop(tray_key, None)
+        return bad
+
+    def keepouts(self, surface=None):
+        """Rectangles on a surface that holders must stay off: the feet of the tray standing on it,
+        and keep-clear areas the person drew."""
+        s = surface or self.surface
+        out = []
+        up = self.above(s)
+        if up is not None and self.tray(up) and self.tray(up).get("legs", True):
+            out += [sp["r"] for sp in self.leg_spots(up)]
+        out += [tuple(k["r"]) for k in self.d.get("keepclear", {}).get(s, [])]
+        return out
+
+    def base_z(self, surface=None):
+        """Height above the box floor where a holder's underside sits on this surface."""
+        s = surface or self.surface
+        P = self.plate
+        if s == "lid":
+            return 0.0 if self.gf_on() or P["mount"] == "loose" else P["t"]
+        if self.is_tray(s):
+            return self.surface_z(s) + P["t"]
+        if self.gf_on():
+            return 0.0
+        riser = P["riser"] if P["mount"] != "loose" else 0.0
+        return riser + (0.0 if P["mount"] == "loose" else P["t"])
 
     def next_id(self):
         return max([0] + [h["id"] for h in self.all_holders()]) + 1
@@ -562,31 +814,76 @@ class Doc:
     def plate(self):
         return self.d["plate"]
 
-    def box_poly(self):
-        """Inside outline of the box floor in box coordinates (origin at the box's back-left)."""
+    def slope(self):
+        """How far each side wall leans out per millimetre of height (x, y); 0 for straight walls."""
         b = self.box
-        if b.get("shape"):
-            return [tuple(p) for p in b["shape"]]
-        return PL.rounded_rect(0, 0, b["W"], b["D"], b["r"])
+        H = max(1.0, b["H"])
+        wt, dt = b.get("Wt") or b["W"], b.get("Dt") or b["D"]
+        return (wt - b["W"]) / 2 / H, (dt - b["D"]) / 2 / H
 
-    def plate_size(self):
-        c = self.plate["clr"]
-        return self.box["W"] - 2 * c, self.box["D"] - 2 * c
+    def grow(self, surface=None):
+        """How much wider each wall is at this surface's height than at the floor (x, y)."""
+        sx, sy = self.slope()
+        z = self.surface_z(surface)
+        return sx * z, sy * z
 
-    def plate_poly(self):
-        """Outline of the base plate in plan coordinates."""
-        b, c = self.box, self.plate["clr"]
+    def box_size(self, surface=None):
+        ex, ey = self.grow(surface)
+        return self.box["W"] + 2 * ex, self.box["D"] + 2 * ey
+
+    def inset(self, surface=None):
+        """Plate edge to wall: the wall gap, plus the rim on a lift-out tray."""
+        return self.plate["clr"] + (TRAY_RIM if self.is_tray(surface) else 0.0)
+
+    def origin(self, surface=None):
+        """Where this surface's plan origin is, in floor box coordinates (x, y)."""
+        ex, ey = self.grow(surface)
+        c = self.inset(surface)
+        return c - ex, c - ey
+
+    def box_poly(self, surface=None):
+        """Inside outline of the box at this surface's height, in box coordinates (origin at that
+        outline's back-left). Sloped walls make the outline grow with height."""
+        b = self.box
+        W, D = self.box_size(surface)
         if b.get("shape"):
-            return [(x - c, y - c) for x, y in PL.offset([tuple(p) for p in b["shape"]], -c)]
-        pw, pd = self.plate_size()
+            fx, fy = W / max(1.0, b["W"]), D / max(1.0, b["D"])
+            return [(x * fx, y * fy) for x, y in b["shape"]]
+        return PL.rounded_rect(0, 0, W, D, b["r"])
+
+    def plate_size(self, surface=None):
+        c = self.inset(surface)
+        W, D = self.box_size(surface)
+        return W - 2 * c, D - 2 * c
+
+    def plate_poly(self, surface=None):
+        """Outline of the base plate (on a tray: its usable floor inside the rim) in plan coordinates."""
+        b, c = self.box, self.inset(surface)
+        if b.get("shape"):
+            return [(x - c, y - c) for x, y in PL.offset(self.box_poly(surface), -c)]
+        pw, pd = self.plate_size(surface)
         return PL.rounded_rect(0, 0, pw, pd, max(0.0, b["r"] - c))
+
+    def tray_outline(self, surface=None):
+        """A tray's outer edge (the outside of its rim) in plan coordinates."""
+        b, c = self.box, self.plate["clr"]
+        k = self.inset(surface)
+        if b.get("shape"):
+            return [(x - k, y - k) for x, y in PL.offset(self.box_poly(surface), -c)]
+        W, D = self.box_size(surface)
+        return PL.rounded_rect(-TRAY_RIM, -TRAY_RIM, W - 2 * c, D - 2 * c, max(0.0, b["r"] - c))
 
     def plate_area(self):
         return abs(PL.area(self.plate_poly()))
 
     def surface_height(self, surface=None):
+        """Room above a surface's underside: to the lid, the tray above, or the rim."""
         s = surface or self.surface
-        return self.box["lid"] if s == "lid" else self.box["H"]
+        if s == "lid":
+            return self.box["lid"]
+        up = self.above(s)
+        top = self.surface_z(up) if up else self.box["H"]
+        return top - self.surface_z(s)
 
     def grid_on(self):
         return self.plate["mount"] == "grid"
@@ -622,9 +919,10 @@ class Doc:
         notched wall are trimmed to a partial cell, or dropped when less than GF_MIN is left."""
         if not self.gf_on():
             return []
-        key = json.dumps([self.box, self.plate["clr"], self.plate.get("gfSide")], sort_keys=True)
-        if key == self._gf_key:
-            return self._gf_cache
+        key = json.dumps([self.box, self.plate["clr"], self.plate.get("gfSide"), self.surface,
+                          self.surface_z(), self.inset()], sort_keys=True)
+        if key in self._gf_cache:
+            return self._gf_cache[key]
         pw, pd = self.plate_size()
         xs, ys = self.gf_axis(pw), self.gf_axis(pd)
         out = []
@@ -636,7 +934,9 @@ class Doc:
                 if r:
                     out.append({"i": i, "j": j, "x": round(r[0], 2), "y": round(r[1], 2), "w": round(r[2], 2),
                                 "d": round(r[3], 2), "full": abs(r[2] - GF) < .01 and abs(r[3] - GF) < .01})
-        self._gf_key, self._gf_cache = key, out
+        if len(self._gf_cache) > 16:
+            self._gf_cache.clear()
+        self._gf_cache[key] = out
         return out
 
     def _gf_trim(self, r, st=0.5):
@@ -777,9 +1077,12 @@ class Doc:
         return a[0] < b[0] + b[2] - .01 and b[0] < a[0] + a[2] - .01 and a[1] < b[1] + b[3] - .01 and b[1] < a[1] + a[3] - .01
 
     def fits_at(self, r, ignore=None, surface=None):
-        if not self.inside(r):
-            return False
-        return not any(o["id"] != ignore and self.overlap(r, self.rect(o)) for o in self.holders(surface))
+        with self.on(surface):
+            if not self.inside(r):
+                return False
+            if any(self.overlap(r, k) for k in self.keepouts()):
+                return False
+            return not any(o["id"] != ignore and self.overlap(r, self.rect(o)) for o in self.holders())
 
     def fits(self, h, surface=None):
         return self.fits_at(self.rect(h), h["id"], surface or self.surface_of(h))
@@ -787,8 +1090,11 @@ class Doc:
     def stack(self, h, surface=None):
         s = surface or self.surface_of(h)
         P = self.plate
-        riser = 0.0 if s == "lid" or self.gf_on() else P["riser"]
+        tray = self.is_tray(s)
+        riser = 0.0 if s == "lid" or self.gf_on() or tray or P["mount"] == "loose" else P["riser"]
         plate = 0.0 if P["mount"] == "loose" else (GF_BASE if self.gf_on() else P["t"])
+        if tray:
+            plate += P["t"]           # a tray has its own solid floor under the pegs or cells
         return {"riser": riser, "plate": plate, "h": h["h"], "up": h["up"], "total": riser + plate + h["h"] + h["up"]}
 
     def height_over(self, h, surface=None):
@@ -923,7 +1229,7 @@ class Doc:
     # -- tiles
     def tiles(self):
         """(cols, rows, tile width, tile depth) of the plate split to fit the print bed."""
-        if self.plate["mount"] == "loose":
+        if self.plate["mount"] == "loose" and not self.is_tray():
             return 0, 0, 0.0, 0.0
         xs, ys = self.tile_seams()
         nx, ny = len(xs) - 1, len(ys) - 1
@@ -944,10 +1250,11 @@ class Doc:
         plate size. Gridfinity plates are cut between cells."""
         pw, pd = self.plate_size()
         bed = self.plate["bed"]
+        k = 4 + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
         if self.gf_on():
-            return (self._seams(self.gf_axis(pw), pw, bed["x"] - 4), self._seams(self.gf_axis(pd), pd, bed["y"] - 4))
-        nx = max(1, math.ceil(pw / (bed["x"] - 4)))
-        ny = max(1, math.ceil(pd / (bed["y"] - 4)))
+            return (self._seams(self.gf_axis(pw), pw, bed["x"] - k), self._seams(self.gf_axis(pd), pd, bed["y"] - k))
+        nx = max(1, math.ceil(pw / (bed["x"] - k)))
+        ny = max(1, math.ceil(pd / (bed["y"] - k)))
         return [pw * i / nx for i in range(nx + 1)], [pd * j / ny for j in range(ny + 1)]
 
     def tile_count(self):
@@ -1094,7 +1401,7 @@ class Doc:
             return 0
         lost, cur = 0, self.d["surface"]
         try:
-            for s in ("floor", "lid"):
+            for s in self.surfaces():
                 self.d["surface"] = s
                 hs = self.holders(s)
                 for h in hs:
@@ -1148,7 +1455,7 @@ class Doc:
         x0, y0, w, h = PL.bbox(pts)
         if x0 or y0:
             pts = [[x - x0, y - y0] for x, y in pts]
-            for s in ("floor", "lid"):
+            for s in self.d["surfaces"]:
                 for hd in self.d["surfaces"][s]:
                     hd["x"] -= x0
                     hd["y"] -= y0

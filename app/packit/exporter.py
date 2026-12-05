@@ -22,7 +22,7 @@ def safe_name(s):
     return s[:120] or "part"
 
 
-def plan(doc, scope, surfaces=("floor", "lid"), sel=None):
+def plan(doc, scope, surfaces=None, sel=None):
     d = M.Doc(doc.snapshot())
     parts = S.parts_for(d, surfaces, whole_plate=(scope == "whole"))
     if scope == "selected":
@@ -30,8 +30,9 @@ def plan(doc, scope, surfaces=("floor", "lid"), sel=None):
     return parts
 
 
-def export(doc, cache, scope, formats, folder, surfaces=("floor", "lid"), sel=None, csv_list=True, progress=None):
+def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list=True, progress=None):
     """Returns (files written, warnings). progress(i, n, text) -> False to cancel."""
+    surfaces = surfaces or doc.surfaces()
     parts = plan(doc, scope, surfaces, sel)
     if not parts:
         raise ValueError("There's nothing to export with these choices.")
@@ -62,7 +63,8 @@ def export(doc, cache, scope, formats, folder, surfaces=("floor", "lid"), sel=No
             if not objs:
                 continue
             for fmt in formats:
-                path = os.path.join(folder, "%s%s.%s" % (base, " - lid" if surf == "lid" else "", fmt))
+                suffix = " - lid" if surf == "lid" else ("" if surf == "floor" else " - " + safe_name(doc.surface_name(surf)))
+                path = os.path.join(folder, "%s%s.%s" % (base, suffix, fmt))
                 meshio.write(path, objs, fmt)
                 files.append(path)
     else:
@@ -88,6 +90,6 @@ def export(doc, cache, scope, formats, folder, surfaces=("floor", "lid"), sel=No
             for p, (v, f) in built:
                 ext = v.max(axis=0) - v.min(axis=0)
                 w.writerow([p["name"], len(p["instances"]), "%.1f" % ext[0], "%.1f" % ext[1], "%.1f" % ext[2],
-                            "Lid" if p["meta"].get("surface") == "lid" else "Box floor", len(f)])
+                            doc.surface_name(p["meta"].get("surface", "floor")), len(f)])
         files.append(path)
     return files, warnings

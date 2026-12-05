@@ -86,7 +86,10 @@ class View3D(QWidget):
         self.show_plate.setChecked(True)
         self.explode = QCheckBox("Lift holders")
         self.explode.setToolTip("Raise every holder a little so you can see the pegs and sockets")
-        for cb in (self.show_box, self.show_plate, self.explode):
+        self.all_layers = QCheckBox("All layers")
+        self.all_layers.setChecked(True)
+        self.all_layers.setToolTip("Show the floor and every lift-out tray stacked in the box, not just this layer")
+        for cb in (self.show_box, self.show_plate, self.explode, self.all_layers):
             cb.toggled.connect(self.schedule)
             h.addWidget(cb)
         self.progress = QLabel("")
@@ -142,7 +145,10 @@ class View3D(QWidget):
         self.gen += 1
         doc = self.host.doc
         try:
-            parts = S.parts_for(M.Doc(doc.snapshot()), (doc.surface,))   # a copy: builds run in the background
+            surfs = (doc.surface,)
+            if doc.surface != "lid" and self.all_layers.isChecked():
+                surfs = tuple(doc.surfaces(False))
+            parts = S.parts_for(M.Doc(doc.snapshot()), surfs)   # a copy: builds run in the background
         except Exception as e:
             self.status.emit("3D preview: %s" % e, True)
             parts = []
@@ -233,10 +239,20 @@ class View3D(QWidget):
         self.frame()
 
     def _box_items(self, doc):
-        b, c = doc.box, doc.plate["clr"]
-        pw, pd = doc.plate_size()
-        H = doc.surface_height()
-        pts = [(x - c, pd - (y - c)) for x, y in doc.box_poly()]
+        """The box: its floor, and its walls as lines (sloped walls lean out towards the rim). Drawn in the
+        floor's world frame; the lid organiser has its own."""
+        b = doc.box
+        lid = doc.surface == "lid"
+        surf = "lid" if lid else "floor"
+        c = doc.inset(surf)
+        pw, pd = doc.plate_size(surf)
+        H = doc.surface_height("lid") if lid else b["H"]
+        pts = [(x - c, pd - (y - c)) for x, y in doc.box_poly(surf)]
+        if lid:
+            top = [(x, y, H) for x, y in pts]
+        else:
+            ex, ey = doc.grow("lid")
+            top = [(x - c - ex, pd - (y - c - ey), H) for x, y in doc.box_poly("lid")]
         # floor
         try:
             import manifold3d as m3d
@@ -246,8 +262,8 @@ class View3D(QWidget):
             vv = np.asarray(mesh.vert_properties, np.float32)[:, :3]
             ff = np.asarray(mesh.tri_verts, np.int64)
             tri = vv[ff]
-            top = tri[:, :, 2].min(axis=1) > 0.05
-            tris = tri[top].copy()
+            up = tri[:, :, 2].min(axis=1) > 0.05
+            tris = tri[up].copy()
             tris[:, :, 2] = -0.8
             if len(tris):
                 mat = _rgb(C["floor"])
@@ -264,11 +280,13 @@ class View3D(QWidget):
         n = len(pts)
         for i in range(n):
             a, q = pts[i], pts[(i + 1) % n]
-            seg += [(a[0], a[1], 0), (q[0], q[1], 0), (a[0], a[1], H), (q[0], q[1], H)]
+            ta, tq = top[i], top[(i + 1) % n]
+            seg += [(a[0], a[1], 0), (q[0], q[1], 0), ta, tq]
         step = 1 if b.get("shape") else max(1, n // 4)
         for i in range(0, n, step):
-            x, y = pts[(i + (0 if b.get("shape") else step // 2)) % n]
-            seg += [(x, y, 0), (x, y, H)]
+            k = (i + (0 if b.get("shape") else step // 2)) % n
+            x, y = pts[k]
+            seg += [(x, y, 0), top[k]]
         line = gl.GLLinePlotItem(pos=np.array(seg, np.float32), color=(0.29, 0.34, 0.37, 0.85), width=1.2,
                                  mode="lines", antialias=True)
         self.view.addItem(line)
@@ -277,13 +295,17 @@ class View3D(QWidget):
     def frame(self, force=False):
         doc = self.host.doc
         b = doc.box
-        key = (b["W"], b["D"], doc.surface_height(), doc.surface)
+        key = (b["W"], b["D"], doc.surface_height(), doc.surface, self.all_layers.isChecked())
         if not force and self._framed == key:
             return
         self._framed = key
         from pyqtgraph import Vector
-        pw, pd = doc.plate_size()
-        H = doc.surface_height()
-        self.view.opts["center"] = Vector(pw / 2, pd / 2, min(H, 120) / 3)
+        lid = doc.surface == "lid"
+        pw, pd = doc.plate_size("lid" if lid else "floor")
+        H = doc.surface_height() if lid else b["H"]
+        zc = min(H, 120) / 3 if lid or not self.all_layers.isChecked() else min(H, 300) / 2.2
+        if not lid and not self.all_layers.isChecked():
+            zc = doc.surface_z() + min(doc.surface_height(), 120) / 3
+        self.view.opts["center"] = Vector(pw / 2, pd / 2, zc)
         dist = max(b["W"], b["D"] * 1.25) * 1.15 + 80
         self.view.setCameraPosition(distance=dist, elevation=34, azimuth=-62)

@@ -418,7 +418,7 @@ class BoxDialog(QDialog):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, parent, doc, settings, has_selection, counts):
+    def __init__(self, parent, doc, settings, has_selection, counts, boxes=1):
         super().__init__(parent)
         self.setWindowTitle("Export")
         self.setMinimumWidth(560)
@@ -486,12 +486,21 @@ class ExportDialog(QDialog):
         v.addWidget(_hint("Parts are exported as print-ready meshes in millimetres, each sitting flat on the bed."))
         self.csv = QCheckBox("Also write a print list (CSV) with quantities and sizes")
         self.csv.setChecked(settings.value("export/csv", "true") == "true")
+        self.csv.setToolTip("A spreadsheet of every part: how many to print, its size, which layer it's for, "
+                            "and the filament and time it should take")
         v.addWidget(self.csv)
         self.sheet = QCheckBox("Also write a layout and inventory sheet (PDF) to print")
         self.sheet.setChecked(settings.value("export/sheet", "true") == "true")
         self.sheet.setToolTip("One page per layer: a map of where every holder, tile and piece goes, numbered, "
                               "with a table of names, labels and sizes. A last page lists every part to print.")
         v.addWidget(self.sheet)
+        self.allboxes = QCheckBox("Every container in this project (%d), each in a folder of its own" % boxes)
+        self.allboxes.setToolTip("Exports each drawer, tub or case into its own folder, with the same choices, plus "
+                                 "one print list for the whole project. The layers ticked above apply to the "
+                                 "container you're on; the others export all their layers.")
+        self.allboxes.setChecked(boxes > 1 and settings.value("export/allboxes", "true") == "true")
+        self.allboxes.setVisible(boxes > 1)
+        v.addWidget(self.allboxes)
 
         v.addWidget(_label("Folder"))
         row = QHBoxLayout()
@@ -535,6 +544,8 @@ class ExportDialog(QDialog):
         s.setValue("export/formats", ",".join(fm))
         s.setValue("export/csv", "true" if self.csv.isChecked() else "false")
         s.setValue("export/sheet", "true" if self.sheet.isChecked() else "false")
+        if self.allboxes.isVisible():
+            s.setValue("export/allboxes", "true" if self.allboxes.isChecked() else "false")
         s.setValue("export/floor", "true" if self.floor.isChecked() else "false")
         s.setValue("export/lid", "true" if self.lid.isChecked() else "false")
         s.setValue("export/trays", "true" if self.trays.isChecked() else "false")
@@ -557,7 +568,7 @@ class ExportDialog(QDialog):
     def result(self):
         return {"scope": self.result_scope(), "formats": [k for k, cb in self.fmts.items() if cb.isChecked()],
                 "surfaces": self.surfaces(), "folder": self.folder.text().strip(), "csv": self.csv.isChecked(),
-                "sheet": self.sheet.isChecked()}
+                "sheet": self.sheet.isChecked(), "all": self.allboxes.isChecked() and not self.allboxes.isHidden()}
 
 
 SHORTCUTS = [

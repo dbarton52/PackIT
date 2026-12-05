@@ -595,6 +595,32 @@ def new_holder(hid, key, x=0.0, y=0.0, lib_entry=None, **kw):
     return h
 
 
+def load_project(text):
+    """A layout file -> ([Doc], index of the current one). A file with one container is a plain layout,
+    so older versions of PackIT still open it; several are kept in a project file."""
+    data = json.loads(text)
+    if isinstance(data, dict) and data.get("kind") == "project":
+        docs = []
+        for c in data.get("containers") or []:
+            base = default_doc()
+            if not isinstance(c, dict) or "box" not in c or "surfaces" not in c:
+                raise ValueError("One of the containers in this file is damaged.")
+            base.update(c)
+            docs.append(Doc(base))
+        if not docs:
+            raise ValueError("This project has no containers in it.")
+        cur = data.get("current", 0)
+        return docs, cur if isinstance(cur, int) and 0 <= cur < len(docs) else 0
+    return [Doc.from_json(text)], 0
+
+
+def project_json(docs, current=0):
+    if len(docs) == 1:
+        return docs[0].to_json()
+    return json.dumps({"app": "PackIT", "kind": "project", "format": FORMAT, "current": current,
+                       "containers": [d.d for d in docs]}, indent=1)
+
+
 def _letters(n):
     out = ""
     n += 1
@@ -620,6 +646,8 @@ class Doc:
     @classmethod
     def from_json(cls, text):
         data = json.loads(text)
+        if isinstance(data, dict) and data.get("kind") == "project":
+            raise ValueError("This file holds several containers: open it with load_project().")
         if not isinstance(data, dict) or "box" not in data or "surfaces" not in data:
             raise ValueError("This isn't a PackIT layout file.")
         base = default_doc()

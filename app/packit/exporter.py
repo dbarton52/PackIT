@@ -157,6 +157,60 @@ def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list
     return files, warnings
 
 
+def export_project(docs, cache, scope, formats, folder, current=0, surfaces=None, csv_list=True, progress=None,
+                   sheet=False):
+    """Every container into a folder of its own, plus one print list for the project.
+    surfaces applies to docs[current]; the others export all their layers."""
+    files, warnings = [], []
+    rows = []
+    used = set()
+    for i, doc in enumerate(docs):
+        name = safe_name(doc.d.get("name") or "Container %d" % (i + 1))
+        stem, k = name, 2
+        while stem.lower() in used:
+            stem, k = "%s (%d)" % (name, k), k + 1
+        used.add(stem.lower())
+        sub = os.path.join(folder, stem)
+
+        def prog(j, n, text, i=i):
+            return progress(i * 100 + int(100 * j / max(1, n)), len(docs) * 100,
+                            "%s: %s" % (doc.d.get("name") or stem, text)) if progress else True
+        try:
+            f, w = export(doc, cache, "unique" if scope == "selected" else scope, formats, sub,
+                          surfaces=(surfaces if i == current else None), csv_list=csv_list, progress=prog, sheet=sheet)
+        except ValueError as e:
+            warnings.append("%s: %s" % (doc.d.get("name") or stem, e))
+            continue
+        if not f and w == ["Cancelled."]:
+            return [], w
+        files += f
+        warnings += ["%s: %s" % (doc.d.get("name") or stem, x) for x in w]
+        if csv_list:
+            infill = float(doc.plate.get("infill", 15.0))
+            for p in plan(doc, "unique" if scope == "selected" else scope, surfaces if i == current else doc.surfaces()):
+                arr = cache.get(p) if cache.has(p["key"]) else None
+                if arr is None:
+                    continue
+                g, hr = estimate(arr[0], arr[1], infill)
+                rows.append((doc.d.get("name") or stem, p["name"], len(p["instances"]),
+                             doc.surface_name(p["meta"].get("surface", "floor")), g, hr,
+                             float(doc.plate.get("price", 20.0))))
+    if csv_list and rows:
+        path = os.path.join(folder, "Project - print list.csv")
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(["Container", "Part", "Quantity", "Where", "Filament each (g)", "Print time each (h)"])
+            tg = th = cost = 0.0
+            for c, n, q, where, g, hr, price in rows:
+                w.writerow([c, n, q, where, "%.0f" % g, "%.1f" % hr])
+                tg, th, cost = tg + g * q, th + hr * q, cost + g * q / 1000.0 * price
+            w.writerow([])
+            w.writerow(["Total (estimate)", "", sum(r[2] for r in rows), "", "%.0f" % tg, "%.1f" % th,
+                        "about %.2f for filament" % cost])
+        files.append(path)
+    return files, warnings
+
+
 def totals(doc, cache, parts):
     """Filament (g), time (h) and filament cost for the parts already built in cache (None for parts
     still building)."""

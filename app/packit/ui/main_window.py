@@ -8,8 +8,8 @@ import traceback
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QProgressDialog, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QVBoxLayout,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
+                               QMenu, QMessageBox, QProgressDialog, QTabBar, QSizePolicy, QStackedWidget, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
 from .. import APP_NAME
@@ -40,6 +40,8 @@ class MainWindow(QMainWindow):
         self.foot = False
         self.dirty = False
         self.undo_stack, self.redo_stack = [], []
+        self.boxes = [{"doc": self.doc, "undo": self.undo_stack, "redo": self.redo_stack, "sel": None}]
+        self.cur = 0
         self.cache = S.PartCache()
         self.setWindowIcon(app_icon())
         self.setMinimumSize(1120, 700)
@@ -113,6 +115,12 @@ class MainWindow(QMainWindow):
           "Pack the holders on this layer from the back-left corner, biggest first (Ctrl+Shift+A)")
         A("keepstl", "Reserve space for an STL…", None, None,
           "Mark the footprint of something you already have, from its STL, so holders keep off it")
+        A("addbox", "Add a &container…", "Ctrl+Shift+N", None,
+          "Lay out another drawer, tub or case in this same project (Ctrl+Shift+N)")
+        A("dupbox", "D&uplicate this container")
+        A("renamebox", "Re&name this container…")
+        A("delbox", "Remo&ve this container…")
+        A("nextbox", "Next container", "Ctrl+Tab")
         A("keys", "&Keyboard shortcuts", "F1")
         A("about", "&About %s" % APP_NAME)
         self.acts["foot"].setCheckable(True)
@@ -151,7 +159,8 @@ class MainWindow(QMainWindow):
         sw.setChecked(self.settings.value("app/softwareGL", "false") == "true")
         sw.toggled.connect(self._software_gl)
         bx = mb.addMenu("&Box")
-        for k in ("box", "foot", None, "addtray", "deltray", None, "arrange", "keepstl", None, "reset"):
+        for k in ("box", "foot", None, "addtray", "deltray", None, "arrange", "keepstl", None,
+                  "addbox", "dupbox", "renamebox", "delbox", None, "reset"):
             bx.addSeparator() if k is None else bx.addAction(a[k])
         h = mb.addMenu("&Help")
         h.addAction(a["keys"])
@@ -228,6 +237,31 @@ class MainWindow(QMainWindow):
         sv = QVBoxLayout(stage)
         sv.setContentsMargins(0, 0, 0, 0)
         sv.setSpacing(0)
+        cbar = QWidget()
+        cbar.setObjectName("StageBar")
+        cbar.setAttribute(Qt.WA_StyledBackground)
+        ch = QHBoxLayout(cbar)
+        ch.setContentsMargins(10, 4, 10, 0)
+        ch.setSpacing(6)
+        self.boxtabs = QTabBar()
+        self.boxtabs.setDocumentMode(True)
+        self.boxtabs.setExpanding(False)
+        self.boxtabs.setDrawBase(False)
+        self.boxtabs.setToolTip("Each container in this project: a drawer, tub or case of its own. Click to switch, "
+                                "double-click to rename, right-click for more.")
+        self.boxtabs.currentChanged.connect(self.switch_container)
+        self.boxtabs.tabBarDoubleClicked.connect(lambda i: self.rename_container(i))
+        self.boxtabs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.boxtabs.customContextMenuRequested.connect(self._box_menu)
+        ch.addWidget(self.boxtabs)
+        self.addbox_btn = QToolButton()
+        self.addbox_btn.setText("+ Container")
+        self.addbox_btn.setToolTip("Add another drawer, tub or case to this project. Everything is saved in one "
+                                   "file and can be exported together (Ctrl+Shift+N).")
+        self.addbox_btn.clicked.connect(lambda: self.command("addbox"))
+        ch.addWidget(self.addbox_btn)
+        ch.addStretch(1)
+        sv.addWidget(cbar)
         bar = QWidget()
         bar.setObjectName("StageBar")
         bar.setAttribute(Qt.WA_StyledBackground)
@@ -363,7 +397,8 @@ class MainWindow(QMainWindow):
     def _load(self, path, quiet=False):
         try:
             with open(path, "r", encoding="utf-8") as fh:
-                doc = M.Doc.from_json(fh.read())
+                docs, cur = M.load_project(fh.read())
+            doc = docs[cur]
         except Exception as e:
             if not quiet:
                 QMessageBox.warning(self, "Can't open that file", "%s\n\n%s" % (os.path.basename(path), e))
@@ -372,12 +407,18 @@ class MainWindow(QMainWindow):
         self.path = path
         self.undo_stack, self.redo_stack = [], []
         self._apply_saved_customs()
-        self._after_load(dirty=False)
+        self._after_load(dirty=False, docs=docs, cur=cur)
         self._add_recent(path)
         self.say("Opened %s." % os.path.basename(path))
         return True
 
-    def _after_load(self, dirty):
+    def _after_load(self, dirty, docs=None, cur=0, switching=False):
+        if not switching:
+            docs = docs or [self.doc]
+            self.boxes = [{"doc": d, "undo": [], "redo": [], "sel": None} for d in docs]
+            self.cur = cur
+            self.boxes[cur].update(doc=self.doc, undo=self.undo_stack, redo=self.redo_stack)
+            self._fill_boxes()
         self.sel = None
         self.foot = False
         self.acts["foot"].setChecked(False)
@@ -395,7 +436,7 @@ class MainWindow(QMainWindow):
         try:
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
-                fh.write(self.doc.to_json())
+                fh.write(M.project_json(self.docs(), self.cur))
             os.replace(tmp, path)
         except Exception as e:
             QMessageBox.warning(self, "Couldn't save", "%s\n\n%s" % (path, e))
@@ -414,7 +455,9 @@ class MainWindow(QMainWindow):
             return False
         if not path.lower().endswith(EXT):
             path += EXT
-        self.doc.d["name"] = os.path.splitext(os.path.basename(path))[0]
+        if len(self.boxes) == 1:
+            self.doc.d["name"] = os.path.splitext(os.path.basename(path))[0]
+            self._fill_boxes()
         return self._save(path)
 
     def _docs_dir(self):
@@ -453,7 +496,7 @@ class MainWindow(QMainWindow):
     def maybe_save(self):
         if not self.dirty:
             return True
-        r = QMessageBox.question(self, APP_NAME, "Save the changes to “%s” first?" % self.doc.d.get("name"),
+        r = QMessageBox.question(self, APP_NAME, "Save the changes to “%s” first?" % self._title(),
                                  QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
         if r == QMessageBox.Save:
             return self._save(self.path) if self.path else self._save_as()
@@ -555,12 +598,131 @@ class MainWindow(QMainWindow):
         grid = doc.snap_on()
         self.snap.setVisible(not grid)
         self.snap_label.setVisible(not grid)
-        self.setWindowTitle("%s[*] — %s" % (d.get("name") or "Untitled insert", APP_NAME))
+        self.setWindowTitle("%s[*] — %s" % (self._title(), APP_NAME))
         self.setWindowModified(self.dirty)
         if panels_now:
             self._refresh_panels()
         else:
             self._later.start()
+
+    # ================================================================== containers
+    def docs(self):
+        self._stash()
+        return [b["doc"] for b in self.boxes]
+
+    def _title(self):
+        name = self.doc.d.get("name") or "Untitled insert"
+        if len(self.boxes) > 1:
+            proj = os.path.splitext(os.path.basename(self.path))[0] if self.path else "Untitled project"
+            return "%s: %s" % (proj, name)
+        return name
+
+    def _stash(self):
+        self.boxes[self.cur].update(doc=self.doc, undo=self.undo_stack, redo=self.redo_stack, sel=self.sel)
+
+    def _fill_boxes(self):
+        tb = self.boxtabs
+        tb.blockSignals(True)
+        while tb.count() > len(self.boxes):
+            tb.removeTab(tb.count() - 1)
+        for i, b in enumerate(self.boxes):
+            name = b["doc"].d.get("name") or "Container %d" % (i + 1)
+            if i >= tb.count():
+                tb.addTab(name)
+            else:
+                tb.setTabText(i, name)
+            bx = b["doc"].box
+            tb.setTabToolTip(i, "%s: %s x %s x %s inside. Double-click to rename, right-click for more." % (
+                name, M.to_units(b["doc"].d, bx["W"]), M.to_units(b["doc"].d, bx["D"]), M.to_units(b["doc"].d, bx["H"])))
+        tb.setCurrentIndex(self.cur)
+        tb.blockSignals(False)
+        many = len(self.boxes) > 1
+        self.acts["delbox"].setEnabled(many)
+        self.acts["nextbox"].setEnabled(many)
+
+    def switch_container(self, i):
+        if i < 0 or i >= len(self.boxes) or i == self.cur:
+            self._fill_boxes()
+            return
+        self.plate.drag = None
+        self._stash()
+        self.cur = i
+        b = self.boxes[i]
+        self.doc, self.undo_stack, self.redo_stack = b["doc"], b["undo"], b["redo"]
+        dirty = self.dirty
+        self._after_load(dirty, switching=True)
+        self.sel = b["sel"] if b["sel"] is not None and self.doc.find(b["sel"]) is not None else None
+        self._fill_boxes()
+        self.refresh(panels_now=True)
+        self.say("Now laying out %s." % (self.doc.d.get("name") or "this container"))
+
+    def add_container(self, dup=False):
+        self._stash()
+        if dup:
+            d = M.Doc(self.doc.snapshot())
+            d.d["name"] = (self.doc.d.get("name") or "Container") + " copy"
+        else:
+            name, ok = QInputDialog.getText(self, "Add a container", "Name for the new drawer, tub or case:",
+                                            text="Container %d" % (len(self.boxes) + 1))
+            if not ok:
+                return
+            d = M.Doc()
+            # same printer and plate settings, so the parts print alike
+            d.d["plate"], d.d["units"] = copy.deepcopy(self.doc.d["plate"]), self.doc.d["units"]
+            d.d["custom"] = copy.deepcopy(self.doc.d["custom"])
+            d.d["name"] = name.strip() or "Container %d" % (len(self.boxes) + 1)
+        self.boxes.append({"doc": d, "undo": [], "redo": [], "sel": None})
+        self.dirty = True
+        self._fill_boxes()
+        self.switch_container(len(self.boxes) - 1)
+        if not dup:
+            self.say("Added %s. Set its inside size in the toolbar, or pick a box from the list." % d.d["name"])
+
+    def rename_container(self, i=None):
+        i = self.cur if i is None or i < 0 else i
+        doc = self.boxes[i]["doc"] if i != self.cur else self.doc
+        name, ok = QInputDialog.getText(self, "Rename container", "Name:", text=doc.d.get("name") or "")
+        if ok and name.strip():
+            doc.d["name"] = name.strip()
+            self.dirty = True
+            self._fill_boxes()
+            self.refresh()
+
+    def remove_container(self, i=None):
+        i = self.cur if i is None or i < 0 else i
+        if len(self.boxes) < 2:
+            return self.say("A project always keeps at least one container.", True)
+        name = self.boxes[i]["doc"].d.get("name") if i != self.cur else self.doc.d.get("name")
+        r = QMessageBox.question(self, "Remove container", "Remove “%s” and everything laid out in it? "
+                                 "This can't be undone." % name)
+        if r != QMessageBox.Yes:
+            return
+        self._stash()
+        del self.boxes[i]
+        if i < self.cur:
+            self.cur -= 1
+        self.cur = min(self.cur, len(self.boxes) - 1)
+        b = self.boxes[self.cur]
+        self.doc, self.undo_stack, self.redo_stack = b["doc"], b["undo"], b["redo"]
+        self.dirty = True
+        self._after_load(True, switching=True)
+        self._fill_boxes()
+        self.refresh(panels_now=True)
+        self.say("Removed %s." % name)
+
+    def _box_menu(self, pos):
+        i = self.boxtabs.tabAt(pos)
+        if i < 0:
+            return
+        if i != self.cur:
+            self.switch_container(i)
+        m = QMenu(self)
+        m.addAction(self.acts["renamebox"])
+        m.addAction(self.acts["dupbox"])
+        m.addAction(self.acts["delbox"])
+        m.addSeparator()
+        m.addAction(self.acts["addbox"])
+        m.exec(self.boxtabs.mapToGlobal(pos))
 
     def _fill_surfaces(self):
         """The layer buttons above the plan: the floor, each tray, the lid."""
@@ -905,6 +1067,17 @@ class MainWindow(QMainWindow):
             self._export(selected=(name == "exportsel"))
         elif name == "exit":
             self.close()
+        elif name == "addbox":
+            self.add_container()
+        elif name == "dupbox":
+            self.add_container(dup=True)
+        elif name == "renamebox":
+            self.rename_container()
+        elif name == "delbox":
+            self.remove_container()
+        elif name == "nextbox":
+            if len(self.boxes) > 1:
+                self.switch_container((self.cur + 1) % len(self.boxes))
         elif name in ("undo", "redo"):
             src, dst = (self.undo_stack, self.redo_stack) if name == "undo" else (self.redo_stack, self.undo_stack)
             if src:
@@ -1091,7 +1264,7 @@ class MainWindow(QMainWindow):
             uniq = len(X.plan(doc, "unique"))
         except Exception:
             uniq = 0
-        dlg = ExportDialog(self, doc, self.settings, has, {"unique": uniq})
+        dlg = ExportDialog(self, doc, self.settings, has, {"unique": uniq}, boxes=len(self.boxes))
         if not dlg.exec():
             return
         opts = dlg.result()
@@ -1108,9 +1281,14 @@ class MainWindow(QMainWindow):
             return not prog.wasCanceled()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            files, warns = X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
-                                    surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"], progress=cb,
-                                    sheet=opts.get("sheet", False))
+            if opts.get("all"):
+                files, warns = X.export_project(self.docs(), self.cache, opts["scope"], opts["formats"],
+                                                opts["folder"], current=self.cur, surfaces=opts["surfaces"],
+                                                csv_list=opts["csv"], progress=cb, sheet=opts.get("sheet", False))
+            else:
+                files, warns = X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
+                                        surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"], progress=cb,
+                                        sheet=opts.get("sheet", False))
         except Exception as e:
             QApplication.restoreOverrideCursor()
             prog.close()

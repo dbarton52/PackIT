@@ -19,6 +19,7 @@ EDGE = 6.0            # solid rim around a holder's cutouts
 PLATE_GAP = 0.5       # gap between holders sized to the peg grid
 CLIP_GAP = 1.2        # holders closer than this get clips
 CLIP_MIN = 18.0       # shortest shared edge that gets a clip
+BED_MARGIN = 4.0      # room left on the print bed around a part
 
 # Gridfinity (the open standard by Zack Freedman): 42 mm cells, 7 mm height units
 GF = 42.0             # cell pitch
@@ -56,10 +57,27 @@ LIBRARY = [
      {"count": 6, "slotW": 18, "slotL": 40, "pitch": 26, "angle": 0}, 30, 160, True),
     ("wrench", "pliers", "Wrench rack", "Tilted slots, sizes in a row", "slots",
      {"count": 7, "slotW": 7, "slotL": 44, "pitch": 18, "angle": 25}, 25, 170, True),
+    ("wrenchset", "pliers", "Wrench set, graduated", "A slot sized to each wrench, sizes marked", "slots",
+     {"count": 7, "slotW": 7, "slotL": 44, "pitch": 18, "angle": 25, "gap": 5.0, "clr": 1.0, "marks": True,
+      "sizes": [{"t": t, "mm": a, "mm2": b} for t, a, b in (("8", 4.5, 16.0), ("10", 5.0, 18.0), ("12", 5.5, 20.0),
+                                                             ("13", 6.0, 21.0), ("14", 6.0, 22.0), ("17", 7.0, 26.0),
+                                                             ("19", 7.5, 28.0))]}, 25, 170, True),
     ("hexbits", "bits", "Hex bit strip", "1/4 in hex bits, push fit", "hex",
      {"cols": 12, "rows": 2, "af": 6.6, "pitch": 11}, 18, 25, False),
     ("sockets", "bits", "Socket posts", "Round sockets on short posts", "holes",
      {"cols": 5, "rows": 2, "dia": 22, "pitch": 28}, 12, 40, False),
+    ("socketset", "bits", "Socket set, graduated", "One hole per socket size, sized and marked", "holes",
+     {"cols": 8, "rows": 1, "dia": 22, "pitch": 28, "gap": 4.0, "clr": 0.8, "marks": True,
+      "sizes": [{"t": "10", "mm": 17.8}, {"t": "11", "mm": 17.8}, {"t": "12", "mm": 17.8}, {"t": "13", "mm": 19.0},
+                {"t": "14", "mm": 20.0}, {"t": "15", "mm": 21.0}, {"t": "17", "mm": 23.5}, {"t": "19", "mm": 25.5}]},
+     14, 30, False),
+    ("drillidx", "bits", "Drill bit index", "Graduated holes, 1 to 10 mm, sizes marked", "holes",
+     {"cols": 10, "rows": 1, "dia": 6, "pitch": 10, "gap": 3.0, "clr": 0.3, "marks": True,
+      "sizes": [{"t": str(v), "mm": float(v)} for v in range(1, 11)]}, 30, 60, False),
+    ("hexkeys", "bits", "Hex key stand", "A hex hole per key size, short end down", "hex",
+     {"cols": 9, "rows": 1, "af": 6, "pitch": 11, "gap": 4.0, "clr": 0.3, "marks": True,
+      "sizes": [{"t": t, "mm": v} for t, v in (("1.5", 1.5), ("2", 2.0), ("2.5", 2.5), ("3", 3.0), ("4", 4.0),
+                                                ("5", 5.0), ("6", 6.0), ("8", 8.0), ("10", 10.0))]}, 25, 40, False),
     ("cup", "bits", "Parts cup", "Open bin with dividers", "cup",
      {"w": 150, "d": 100, "divX": 3, "divY": 2}, 50, 0, False),
     ("battery", "power", "Battery dock", "Slide-in pocket, finger notch", "pocket",
@@ -149,7 +167,10 @@ def geom(g, p):
     Returns {"w","d","cuts","rings","divs"}. Cut kinds: c (circle), h (hex),
     r (rounded rect, optional tilt a), p (polygon pts)."""
     E = EDGE
-    cuts, rings, divs = [], [], []
+    cuts, rings, divs, marks = [], [], [], []
+    sz = graded(g, p)
+    if sz:
+        return _graded_geom(g, p, sz)
     if g == "holes":
         w = (p["cols"] - 1) * p["pitch"] + p["dia"] + 2 * E
         d = (p["rows"] - 1) * p["pitch"] + p["dia"] + 2 * E
@@ -215,7 +236,163 @@ def geom(g, p):
                          "notch": True})
     else:
         w, d = p["w"], p["d"]
-    return {"w": round(w, 2), "d": round(d, 2), "cuts": cuts, "rings": rings, "divs": divs}
+    return {"w": round(w, 2), "d": round(d, 2), "cuts": cuts, "rings": rings, "divs": divs, "marks": marks}
+
+
+# ------------------------------------------------------------------ graduated sizes
+GRADED_GEOS = ("holes", "hex", "slots")
+MARK_BAND = 7.0          # strip in front of the last row that carries each size's engraved mark
+SIZE_SETS = [
+    # key, name, geometry, tokens (label, size in mm[, second size]), clearance
+    ("drill-mm", "Metric drill bits, 1 to 10 mm", "holes",
+     [(str(v), float(v)) for v in range(1, 11)], 0.3),
+    ("drill-mm-half", "Metric drill bits, 1 to 6.5 mm by 0.5", "holes",
+     [(("%g" % (v / 2)), v / 2) for v in range(2, 14)], 0.3),
+    ("drill-in", "Inch drill bits, 1/16 to 1/2 in by 1/16", "holes",
+     [("1/16", 1.5875), ("1/8", 3.175), ("3/16", 4.7625), ("1/4", 6.35), ("5/16", 7.9375), ("3/8", 9.525),
+      ("7/16", 11.1125), ("1/2", 12.7)], 0.3),
+    ("hex-mm", "Metric hex keys, 1.5 to 10 mm", "hex",
+     [("1.5", 1.5), ("2", 2.0), ("2.5", 2.5), ("3", 3.0), ("4", 4.0), ("5", 5.0), ("6", 6.0), ("8", 8.0),
+      ("10", 10.0)], 0.3),
+    ("hex-in", "Inch hex keys, 1/16 to 3/8 in", "hex",
+     [("1/16", 1.5875), ("5/64", 1.984), ("3/32", 2.381), ("1/8", 3.175), ("5/32", 3.969), ("3/16", 4.7625),
+      ("7/32", 5.556), ("1/4", 6.35), ("5/16", 7.9375), ("3/8", 9.525)], 0.3),
+    ("sockets-38-mm", "3/8 in drive metric sockets, 10 to 19 (typical)", "holes",
+     [("10", 17.8), ("11", 17.8), ("12", 17.8), ("13", 19.0), ("14", 20.0), ("15", 21.0), ("16", 22.0),
+      ("17", 23.5), ("18", 24.5), ("19", 25.5)], 0.8),
+    ("sockets-14-mm", "1/4 in drive metric sockets, 4 to 14 (typical)", "holes",
+     [("4", 11.9), ("5", 11.9), ("6", 11.9), ("7", 11.9), ("8", 12.5), ("9", 13.5), ("10", 14.6), ("11", 16.0),
+      ("12", 17.0), ("13", 18.0), ("14", 19.5)], 0.8),
+    ("wrench-mm", "Metric combination wrenches, 8 to 19 (typical)", "slots",
+     [("8", 4.5, 16.0), ("10", 5.0, 18.0), ("11", 5.0, 19.0), ("12", 5.5, 20.0), ("13", 6.0, 21.0),
+      ("14", 6.0, 22.0), ("15", 6.5, 23.0), ("17", 7.0, 26.0), ("19", 7.5, 28.0)], 1.0),
+    ("wrench-in", "Inch combination wrenches, 1/4 to 3/4 (typical)", "slots",
+     [("1/4", 4.0, 14.0), ("5/16", 4.5, 16.0), ("3/8", 5.0, 18.0), ("7/16", 5.5, 20.0), ("1/2", 6.0, 21.0),
+      ("9/16", 6.5, 23.0), ("5/8", 7.0, 25.0), ("11/16", 7.0, 26.0), ("3/4", 7.5, 28.0)], 1.0),
+]
+SETS = {k: {"key": k, "name": n, "geo": g, "tokens": t, "clr": c} for k, n, g, t, c in SIZE_SETS}
+
+
+def set_sizes(key):
+    """A size set as a holder's p["sizes"] list."""
+    st = SETS[key]
+    out = []
+    for tok in st["tokens"]:
+        e = {"t": tok[0], "mm": float(tok[1])}
+        if len(tok) > 2:
+            e["mm2"] = float(tok[2])
+        out.append(e)
+    return out
+
+
+def graded(g, p):
+    """The per-hole sizes of a graduated holder: [(label, size mm, second size mm or None)] with the
+    clearance added, or None when every hole is the same size."""
+    if g not in GRADED_GEOS or not p.get("sizes"):
+        return None
+    c = float(p.get("clr", 0.0) or 0.0)
+    out = []
+    for e in p["sizes"]:
+        a = float(e["mm"]) + c
+        b = (float(e["mm2"]) + c) if e.get("mm2") else None
+        out.append((str(e.get("t", "")), a, b))
+    return out or None
+
+
+def sizes_text(d, p):
+    """p["sizes"] as the text a person types: '10, 12, 13' or '10=17.8' when the mark isn't the size."""
+    out = []
+    for e in p.get("sizes") or []:
+        v = to_units(d, e["mm"]) + ("x" + to_units(d, e["mm2"]) if e.get("mm2") else "")
+        t = str(e.get("t", ""))
+        out.append(v if t == v else "%s=%s" % (t, v))
+    return ", ".join(out)
+
+
+def parse_sizes(d, text, two=False):
+    """'10, 12, 13' / '1/8, 3/16in' / '10=17.8' / '8=4.5x16' (slots: width x length) -> p["sizes"].
+    Raises ValueError naming the entry it can't read."""
+    out = []
+    for tok in re.split(r"[,;]+", text or ""):
+        tok = tok.strip()
+        if not tok:
+            continue
+        label, _, val = tok.partition("=")
+        if not _:
+            val = label
+        label = label.strip()
+        if label.lower().endswith(("mm", "in", '"')) and not _:
+            label = label.rstrip('"').removesuffix("mm").removesuffix("in").strip()
+        a, x, b = val.lower().replace("×", "x").partition("x")
+        mm = parse_length(d, a)
+        if mm is None or mm <= 0.3 or mm > 200:
+            raise ValueError("Couldn't read the size %r." % tok)
+        e = {"t": label, "mm": round(mm, 3)}
+        if x:
+            mm2 = parse_length(d, b)
+            if mm2 is None or mm2 <= 0.3 or mm2 > 300:
+                raise ValueError("Couldn't read the size %r." % tok)
+            if two:
+                e["mm2"] = round(mm2, 3)
+        out.append(e)
+    if len(out) > 40:
+        raise ValueError("That's more than 40 sizes. Split them into two holders.")
+    return out
+
+
+def _graded_geom(g, p, sz):
+    """Holes, hex holes or slots that each have their own size, spaced by a wall between neighbours
+    (p["gap"]), with an optional strip of size marks in front of the last row."""
+    E = EDGE
+    gap = max(1.0, float(p.get("gap", 4.0)))
+    rows = max(1, int(p.get("rows", 1))) if g != "slots" else 1
+    show = bool(p.get("marks"))
+    cuts, marks = [], []
+    if g == "slots":
+        a = math.radians(p.get("angle", 0))
+        ca, sa = math.cos(a), math.sin(a)
+        items = []
+        for t, sw, sl in sz:
+            sl = sl or float(p.get("slotL", 40))
+            items.append((t, sw, sl, sw * ca + sl * sa, sw * sa + sl * ca))
+        bd = max(it[4] for it in items)
+        x = E + items[0][3] / 2
+        xs = [x]
+        for i in range(1, len(items)):
+            x += (items[i - 1][1] / 2 + items[i][1] / 2 + gap) / max(ca, 0.2)
+            # keep upright neighbours of different lengths from crowding when tilted
+            xs.append(x)
+        w = xs[-1] + items[-1][3] / 2 + E
+        yc = E + bd / 2
+        for (t, sw, sl, bw, bdi), cx in zip(items, xs):
+            cuts.append({"t": "r", "x": cx, "y": yc, "w": sw, "h": sl, "a": p.get("angle", 0),
+                         "rx": min(sw, sl) / 2.6})
+            if show:
+                marks.append({"x": cx, "y": E + bd + MARK_BAND / 2 + 1, "t": t, "w": max(bw, sw + gap)})
+        d = bd + 2 * E + (MARK_BAND + 1 if show else 0)
+        return {"w": round(w, 2), "d": round(d, 2), "cuts": cuts, "rings": [], "divs": [], "marks": marks}
+    big = max(s for _, s, _ in sz)
+    rp = big + gap
+    xs, x = [], E
+    for _, s, _ in sz:
+        span = 2 * s / math.sqrt(3) if g == "hex" else s
+        xs.append(x + span / 2)
+        x += span + gap
+    w = x - gap + E
+    for j in range(rows):
+        yc = E + big / 2 + j * rp
+        for (t, s, _), cx in zip(sz, xs):
+            if g == "hex":
+                cuts.append({"t": "h", "x": cx, "y": yc, "R": s / math.sqrt(3)})
+            else:
+                cuts.append({"t": "c", "x": cx, "y": yc, "r": s / 2})
+    last = E + big + (rows - 1) * rp
+    if show:
+        for (t, s, _), cx in zip(sz, xs):
+            span = 2 * s / math.sqrt(3) if g == "hex" else s
+            marks.append({"x": cx, "y": last + MARK_BAND / 2 + 1, "t": t, "w": span + gap})
+    d = last + E + (MARK_BAND + 1 if show else 0)
+    return {"w": round(w, 2), "d": round(d, 2), "cuts": cuts, "rings": [], "divs": [], "marks": marks}
 
 
 def cut_bounds(c):
@@ -292,7 +469,7 @@ def default_doc():
         "profile": box.pop("id"), "box": box,
         "plate": {"t": 4.0, "riser": 0.0, "clr": 1.0, "mount": "grid", "grid": 12.0, "roundGrid": True,
                   "clips": True, "bed": {"x": 256.0, "y": 256.0}, "joint": "dovetail",
-                  "gfSide": "end"},
+                  "gfSide": "end", "splitBig": True},
         "surfaces": {"floor": [], "lid": []}, "surface": "floor",
         "custom": [],
     }
@@ -626,7 +803,93 @@ class Doc:
                 out.append((h, "won't fit"))
             elif self.height_over(h, s) > 0:
                 out.append((h, "hits the lid"))
+            elif not self.bed_ok(h):
+                out.append((h, "too big to print"))
         return out
+
+    # -- print bed: holders bigger than the bed are split into pieces
+    def bed_room(self):
+        b = self.plate["bed"]
+        return b["x"] - BED_MARGIN, b["y"] - BED_MARGIN
+
+    def fits_bed(self, w, d):
+        bx, by = self.bed_room()
+        return (w <= bx and d <= by) or (w <= by and d <= bx)
+
+    def split_plan(self, h):
+        """How a holder bigger than the print bed is cut: {"xs","ys"} (seam positions across the holder,
+        in its placed frame from its back-left corner), "n" pieces, "ok" when every piece fits the bed.
+        None when the holder fits the bed whole, or the holders print on the plate anyway (fused)."""
+        dm = self.dims(h)
+        w, d = dm["w"], dm["d"]
+        if self.fits_bed(w, d) or self.plate["mount"] == "fused":
+            return None
+        if not self.plate.get("splitBig", True):
+            return {"xs": [], "ys": [], "n": 1, "ok": False}
+        bx, by = self.bed_room()
+        best = None
+        for ax, ay in ((bx, by), (by, bx)):
+            nx, ny = max(1, math.ceil(w / ax - 1e-9)), max(1, math.ceil(d / ay - 1e-9))
+            if best is None or nx * ny < best[0]:
+                best = (nx * ny, ax, ay)
+        _, ax, ay = best
+        busy = self._busy_spans(h)
+        xs = self._seam_axis(w, ax, [b[0] for b in busy])
+        ys = self._seam_axis(d, ay, [b[1] for b in busy])
+        cuts = [0.0] + xs + [w], [0.0] + ys + [d]
+        ok = all(cuts[0][i + 1] - cuts[0][i] <= ax + .01 for i in range(len(cuts[0]) - 1)) and \
+            all(cuts[1][j + 1] - cuts[1][j] <= ay + .01 for j in range(len(cuts[1]) - 1))
+        return {"xs": xs, "ys": ys, "n": (len(xs) + 1) * (len(ys) + 1), "ok": ok}
+
+    def _busy_spans(self, h):
+        """Spans of a holder's cutouts along x and along y, in its placed frame: where a seam would
+        cut through a pocket."""
+        dm = self.dims(h)
+        g, ox, oy, ud = dm["g"], dm["ox"], dm["oy"], dm["ud"]
+        out = []
+        items = [cut_bounds(c) for c in g["cuts"]] + [(r["x"] - r["ro"], r["y"] - r["ro"], r["x"] + r["ro"],
+                                                       r["y"] + r["ro"]) for r in g["rings"]]
+        items += [(q["x"], q["y"], q["x"] + q["w"], q["y"] + q["h"]) for q in g["divs"]]
+        for x0, y0, x1, y1 in items:
+            x0, x1, y0, y1 = x0 + ox, x1 + ox, y0 + oy, y1 + oy
+            if h.get("rot", 0) % 180:
+                x0, x1, y0, y1 = ud - y1, ud - y0, x0, x1
+            out.append(((x0, x1), (y0, y1)))
+        return out
+
+    def _seam_axis(self, L, room, spans):
+        """Seam positions along one side of length L so no piece is longer than room, picked to
+        miss cutouts and, on a plate, to fall on a peg square or cell line."""
+        n = max(1, math.ceil(L / room - 1e-9))
+        if n <= 1:
+            return []
+        if self.gf_on():
+            cand = [k * GF - GF_GAP / 2 for k in range(1, int(L / GF) + 1)]
+        elif self.grid_on() and self.plate["roundGrid"]:
+            g = self.plate["grid"]
+            cand = [k * g - PLATE_GAP / 2 for k in range(1, int(L / g) + 1)]
+        else:
+            cand = [float(k) for k in range(8, int(L) - 7)]
+        cand = [c for c in cand if 8.0 <= c <= L - 8.0]
+
+        def cost(c):
+            return sum(min(c - a, b - c) + 3.0 for a, b in spans if a - 1.2 < c < b + 1.2)
+        out, start = [], 0.0
+        for k in range(1, n):
+            left = L - start
+            parts = n - k + 1
+            ideal = start + left / parts
+            ok = [c for c in cand if start + 15 < c <= start + room and L - c <= room * (n - k) + .01]
+            if not ok:
+                ok = [c for c in cand if start < c <= start + room] or [start + min(room, left / 2)]
+            c = min(ok, key=lambda c: (round(cost(c), 1), abs(c - ideal)))
+            out.append(round(c, 2))
+            start = c
+        return out
+
+    def bed_ok(self, h):
+        sp = self.split_plan(h)
+        return sp is None or sp["ok"]
 
     # -- clips between touching holders
     def clips(self, surface=None):

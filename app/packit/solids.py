@@ -302,6 +302,16 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         cs = label_cs(text, x0, x1, ymid, size)
         if cs is not None and not cs.is_empty():
             solid = solid - prism(cs, H - LABEL_DEPTH, H + 1)
+    marks = []
+    for mk in g.get("marks") or []:
+        if not mk["t"]:
+            continue
+        cs = label_cs(mk["t"], ox + mk["x"] - mk["w"] / 2 + 0.5, ox + mk["x"] + mk["w"] / 2 - 0.5, oy + mk["y"],
+                      min(4.2, M.MARK_BAND * 0.6))
+        if cs is not None and not cs.is_empty():
+            marks.append(cs)
+    if marks:
+        solid = solid - prism(union_cs(marks), H - LABEL_DEPTH, H + 1)
     if h.get("rot", 0) % 180:
         solid = solid.rotate((0, 0, 90)).translate((ud, 0, 0))
     extra = []
@@ -319,6 +329,78 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
             ft = ft - prism(union_cs(thr), -1, M.GF_BASE + 0.02)
         solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
     return solid
+
+
+def top_cs(doc, h):
+    """What is solid at the top of a holder, in its placed frame (2D)."""
+    dm = doc.dims(h)
+    g, uw, ud, ox, oy = dm["g"], dm["uw"], dm["ud"], dm["ox"], dm["oy"]
+    if h["geo"] == "tubes":
+        cs = union_cs([cs_circle(r["x"] + ox, r["y"] + oy, r["ro"]) for r in g["rings"]]) - \
+            union_cs([cs_circle(r["x"] + ox, r["y"] + oy, r["ri"]) for r in g["rings"]])
+    else:
+        cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, 3.0, 6))
+        holes = [cut_cs(c, ox, oy) for c in g["cuts"]]
+        holes += [cs_poly(PL.rounded_rect(q["x"] + ox, q["y"] + oy, q["w"], q["h"], 1.5, 4)) for q in g["divs"]]
+        if holes:
+            cs = cs - union_cs(holes)
+    if h.get("rot", 0) % 180:
+        cs = cs.rotate(90).translate((ud, 0))
+    return cs
+
+
+def seam_clip_spots(doc, h, plan):
+    """Clip pockets across the seams of a holder split for the print bed: (x, y, vertical) in the
+    holder's placed frame, where the top is solid on both sides of the seam."""
+    if not plan or not (plan["xs"] or plan["ys"]):
+        return []
+    dm = doc.dims(h)
+    w, d = dm["w"], dm["d"]
+    top = top_cs(doc, h)
+    out = []
+    for vertical, seams, L in ((True, plan["xs"], d), (False, plan["ys"], w)):
+        for sv in seams:
+            good = []
+            t = 6.0
+            while t <= L - 6.0:
+                cx, cy = (sv, t) if vertical else (t, sv)
+                if (dogbone(cx, cy, vertical, 0.8) - top).area() < 0.05:
+                    good.append(t)
+                t += 2.0
+            if not good:
+                continue
+            k = 3 if L > 180 else 2 if L > 60 else 1
+            picks = []
+            for q in range(k):
+                want = L * (q + 0.5) / k
+                c = min(good, key=lambda t: abs(t - want))
+                if all(abs(c - o) > 14 for o in picks):
+                    picks.append(c)
+            for t in sorted(picks):
+                out.append(((sv, t) if vertical else (t, sv)) + (vertical,))
+    return out
+
+
+def split_holder(doc, h, solid, plan):
+    """Cut a holder (placed frame) into bed-sized pieces along plan's seams, with clip pockets across
+    each seam. Returns [(piece solid, (x0, y0))]."""
+    clips = seam_clip_spots(doc, h, plan)
+    if clips:
+        top = solid.bounding_box()[5]
+        pk = union([prism(dogbone(x, y, v, CLIP_CLEAR), top - CLIP_POCKET, top + 1) for x, y, v in clips])
+        solid = solid - pk
+    dm = doc.dims(h)
+    xs = [-1e4] + plan["xs"] + [1e4]
+    ys = [-1e4] + plan["ys"] + [1e4]
+    out = []
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            box = prism(cs_poly([(xs[i], ys[j]), (xs[i + 1], ys[j]), (xs[i + 1], ys[j + 1]), (xs[i], ys[j + 1])]),
+                        -50, 1e3)
+            piece = solid ^ box
+            if not piece.is_empty() and piece.volume() > 1:
+                out.append((piece, (max(0.0, xs[i]), max(0.0, ys[j]))))
+    return out, clips
 
 
 def clip_solid():
@@ -524,39 +606,51 @@ def parts_for(doc, surfaces=("floor", "lid"), whole_plate=False):
             key = _key("holder", h["geo"], h["p"], h["h"], h.get("rot", 0) % 180, h.get("through"), sockets, pockets,
                        feet, P["grid"], P["roundGrid"] and doc.grid_on(), gf, h.get("label"),
                        dm["uw"], dm["ud"])
-            add(key, pre + (h["name"] or M.GEO_NAMES[h["geo"]]), "holder",
+            name = pre + (h["name"] or M.GEO_NAMES[h["geo"]])
+            plan = doc.split_plan(h)
+            if plan and (plan["xs"] or plan["ys"]):
+                # too big for the bed: one part per piece, each placed where it sits in the holder
+                n = plan["n"]
+                cache = {}
+
+                def pieces(h=dict(h), sk=sockets, pk=pockets, ft=feet, plan=plan, cache=cache):
+                    if "p" not in cache:
+                        cache["p"] = split_holder(doc, h, holder_solid(doc, h, sk, pk, ft), plan)
+                    return cache["p"]
+                for k in range(n):
+                    add(_key(key, "piece", k, plan), "%s, piece %d of %d" % (name, k + 1, n), "holder",
+                        (lambda k=k, pieces=pieces, d=dm["d"]: _piece_world(pieces()[0], k, d)),
+                        (h["x"], pd - h["y"] - dm["d"], z_h),
+                        {"surface": s, "holder": h["id"], "cat": h["cat"], "piece": k})
+                zb = M.GF_BASE if gf else z_h
+                for x, y, v in seam_clip_spots(doc, h, plan):
+                    add(_key("clip", v), pre + "Clip", "clip",
+                        (lambda v=v: to_world(prism(dogbone(0, 0, v), 0, CLIP_H), 0)),
+                        (h["x"] + x, pd - (h["y"] + y), zb + h["h"] - CLIP_POCKET), {"surface": s, "clip": True})
+                continue
+            add(key, name, "holder",
                 (lambda h=dict(h), sk=sockets, pk=pockets, ft=feet, d=dm["d"]:
                  to_world(holder_solid(doc, h, sk, pk, ft), d)),
                 (h["x"], pd - h["y"] - dm["d"], z_h), {"surface": s, "holder": h["id"], "cat": h["cat"]})
-        clips = doc.clips(s)
-        for c in clips:
-            dx, dy = (CLIP_REACH + CLIP_LOBE, CLIP_LOBE) if c["v"] else (CLIP_LOBE, CLIP_REACH + CLIP_LOBE)
-            sol_x = c["x"]
-            sol_y = pd - c["y"]
+        # clips sit in pockets at the top of their holders, at the lower of the two tops
+        zb = M.GF_BASE if gf else z_h
+        hs = {h["id"]: h for h in holders}
+        for c in doc.clips(s):
+            top = min(hs[c["a"]]["h"], hs[c["b"]]["h"])
             add(_key("clip", c["v"]), pre + "Clip", "clip",
                 (lambda v=c["v"]: to_world(prism(dogbone(0, 0, v), 0, CLIP_H), 0)),
-                (sol_x, sol_y, None), {"surface": s, "clip": True, "z": None})
+                (c["x"], pd - c["y"], zb + top - CLIP_POCKET), {"surface": s, "clip": True})
         if s == "floor":
             for x, y in leg_points(doc):
                 add(_key("leg", riser, P["grid"]), "Riser leg", "leg", (lambda r=riser: leg_solid(doc, r)),
                     (x, pd - y, 0.0), {"surface": s})
-    # clips sit in pockets at the top of their holders; place them at the lower of the two tops
-    for p in parts.values():
-        if p["kind"] == "clip":
-            s = p["meta"]["surface"]
-            if doc.gf_on():
-                zb = M.GF_BASE
-            else:
-                riser = P["riser"] if s == "floor" and P["mount"] != "loose" else 0.0
-                zb = riser + (0.0 if P["mount"] == "loose" else P["t"])
-            fixed = []
-            hs = {h["id"]: h for h in doc.holders(s)}
-            cl = [c for c in doc.clips(s) if _key("clip", c["v"]) == p["key"]]
-            for (x, y, _z), c in zip(p["instances"], cl):
-                top = min(hs[c["a"]]["h"], hs[c["b"]]["h"])
-                fixed.append((x, y, zb + top - CLIP_POCKET))
-            p["instances"] = fixed
     return [parts[k] for k in order]
+
+
+def _piece_world(pieces, k, d):
+    if k >= len(pieces):
+        return None
+    return to_world(pieces[k][0], d)
 
 
 def _tile_world(tiles, k, pd):

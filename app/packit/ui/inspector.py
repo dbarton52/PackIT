@@ -3,7 +3,7 @@ summary when nothing is selected, or the corner list while editing the footprint
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from .. import model as M
@@ -259,6 +259,18 @@ class Inspector(QWidget):
                                      "shorten what sticks up, or lay the tool flat." %
                                      (M.with_unit(d, over), "lid" if doc.surface == "lid" else "rim"), False))
 
+        sp = doc.split_plan(h)
+        if sp is not None:
+            bed = "%s × %s" % (M.to_units(d, P["bed"]["x"]), M.with_unit(d, P["bed"]["y"]))
+            if sp["ok"]:
+                lay.addWidget(self._note("Bigger than your %s print bed, so it prints in <b>%d pieces</b> cut along "
+                                         "the dashed lines.%s" % (bed, sp["n"], " Clips across each cut hold them "
+                                                                  "together." if True else ""), False))
+            elif not P.get("splitBig", True):
+                lay.addWidget(self._note("Too big for your %s print bed. Turn on <b>Split holders bigger than the "
+                                         "bed</b> in Box settings, or make it smaller." % bed, True))
+            else:
+                lay.addWidget(self._note("Too big for your %s print bed even in pieces. Make it smaller." % bed, True))
         sec = Section("Position", "h-pos")
         for label, key in (("From left", "x"), ("From back", "y")):
             le = LenEdit(doc, h[key])
@@ -272,7 +284,12 @@ class Inspector(QWidget):
 
         spec = M.PSPEC.get(h["geo"], [])
         sec = Section("Shape" if h["geo"] == "outline" else "Layout", "h-layout")
+        graded = bool(M.graded(h["geo"], h["p"]))
+        if h["geo"] in M.GRADED_GEOS:
+            self._sizes(sec, h, change)
         for key, label, unit, lo, hi, integer in spec:
+            if graded and key in ("cols", "dia", "pitch", "af", "count", "slotW"):
+                continue
             if unit == "mm":
                 le = LenEdit(doc, h["p"].get(key))
                 le.committed.connect(lambda v, key=key, lo=lo, hi=hi: self._len(
@@ -356,6 +373,91 @@ class Inspector(QWidget):
             ("plus", "Save to my holders", lambda: host.command("savepreset"), None),
             ("del", "Delete", lambda: host.command("delete"), "Danger")]))
         self._set(body, lay)
+
+    def _sizes(self, sec, h, change):
+        """Graduated sizes: a set to start from, the size list, clearance, wall and size marks."""
+        d, p, geo = self.host.doc.d, h["p"], h["geo"]
+        combo = QComboBox()
+        combo.addItem("Same size for every %s" % ("slot" if geo == "slots" else "hole"), "")
+        for st in M.SIZE_SETS:
+            if st[2] == geo:
+                combo.addItem(st[1], st[0])
+        combo.addItem("My own sizes", "own")
+        cur = ""
+        if p.get("sizes"):
+            cur = next((k for k, st in M.SETS.items() if st["geo"] == geo and M.set_sizes(k) == p["sizes"]), "own")
+        combo.setCurrentIndex(max(0, combo.findData(cur)))
+        combo.setToolTip("Pick a standard set to size each hole to its tool, or keep every hole the same size")
+
+        def pick(i):
+            k = combo.itemData(i)
+            if k == cur:
+                return
+            if k == "":
+                change(lambda x: x["p"].pop("sizes", None), True)
+            elif k == "own":
+                if not p.get("sizes"):
+                    self.host.say("Type your sizes in the Sizes box, separated by commas, for example 10, 12, 13.")
+                    self.refresh()
+            else:
+                st = M.SETS[k]
+
+                def apply(x, k=k, st=st):
+                    x["p"]["sizes"] = M.set_sizes(k)
+                    x["p"]["clr"] = st["clr"]
+                    x["p"].setdefault("gap", 4.0 if geo != "slots" else 5.0)
+                    x["p"].setdefault("marks", True)
+                change(apply, True)
+        combo.currentIndexChanged.connect(pick)
+        sec.add("Sizes from", combo)
+        two = geo == "slots"
+        le = QLineEdit(M.sizes_text(d, p))
+        le.setPlaceholderText("Type sizes: 10, 12, 13")
+        le.setToolTip(
+            "One entry per %s, separated by commas, in %s (add in or mm to mix). Write mark=size to engrave a "
+            "different mark, for example 10=17.8 for a 10 mm socket that is 17.8 mm across.%s" % (
+                "slot" if two else "hole", "inches" if d["units"] == "in" else "millimetres",
+                " For slots, give width x length, for example 8=4.5x16." if two else
+                " Clearance is added to each size."))
+
+        def typed():
+            t = le.text().strip()
+            try:
+                new = M.parse_sizes(d, t, two)
+            except ValueError as e:
+                self.host.say(str(e) + " Use numbers separated by commas, for example 10, 12, 13.", True)
+                return
+            if new == (p.get("sizes") or []):
+                return
+
+            def apply(x, new=new):
+                if new:
+                    x["p"]["sizes"] = new
+                    x["p"].setdefault("clr", 0.5)
+                    x["p"].setdefault("gap", 4.0 if geo != "slots" else 5.0)
+                    x["p"].setdefault("marks", True)
+                else:
+                    x["p"].pop("sizes", None)
+            change(apply, True)
+        le.editingFinished.connect(typed)
+        sec.add("Sizes", le)
+        if not p.get("sizes"):
+            return
+        c = LenEdit(self.host.doc, p.get("clr", 0.5))
+        c.setToolTip("Added to every size so each tool drops in. About 0.3 mm for bits, 1 mm for sockets.")
+        c.committed.connect(lambda v: self._len(v, lambda x, v=v: x["p"].update(clr=min(5.0, v)), True, change))
+        sec.add("Clearance", c)
+        g = LenEdit(self.host.doc, p.get("gap", 4.0))
+        g.setToolTip("Plastic left between neighbouring %s" % ("slots" if two else "holes"))
+        g.committed.connect(lambda v: self._len(v, lambda x, v=v: x["p"].update(gap=max(1.0, min(40.0, v))),
+                                                True, change))
+        sec.add("Wall between", g)
+        cb = QCheckBox("Engrave each size")
+        cb.setToolTip("Engraves each mark in a strip in front of its %s, so you can see where every tool goes" %
+                      ("slot" if two else "hole"))
+        cb.setChecked(bool(p.get("marks")))
+        cb.toggled.connect(lambda on: change(lambda x: x["p"].update(marks=on), True))
+        sec.add(None, cb)
 
     def _len(self, v, setter, check, change):
         if v is None or v == "bad" or v < 0:

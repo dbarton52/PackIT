@@ -112,6 +112,21 @@ def paint_holder(p, h, dm, alpha=1.0):
                 p.setBrush(c2)
             p.drawRoundedRect(QRectF(-q["w"] / 2, -q["h"] / 2, q["w"], q["h"]), rx, rx)
             p.restore()
+    if g.get("marks"):
+        # each size's engraved mark, drawn at a tenth of a millimetre so small text stays crisp
+        f = app_font(8)
+        f.setPixelSize(36)
+        f.setBold(True)
+        p.setFont(f)
+        ink = QColor(C["cut"])
+        ink.setAlphaF(alpha)
+        p.setPen(ink)
+        for mk in g["marks"]:
+            p.save()
+            p.translate(mk["x"], mk["y"])
+            p.scale(0.1, 0.1)
+            p.drawText(QRectF(-mk["w"] * 5, -40, mk["w"] * 10, 80), Qt.AlignCenter, mk["t"])
+            p.restore()
     p.restore()
 
 
@@ -263,6 +278,18 @@ class PlanView(QWidget):
             p.translate(x, y)
             p.setOpacity(0.35 if (foot or h["id"] == moving) else 1.0)
             paint_holder(p, h, dm)
+            sp = doc.split_plan(h)
+            if sp is not None:
+                # seams where a holder too big for the print bed is cut into pieces
+                p.setPen(_pen(C["seam"] if sp["ok"] else C["bad"], 1.6, Qt.DashLine))
+                for sx in sp["xs"]:
+                    p.drawLine(QPointF(sx, -2), QPointF(sx, d + 2))
+                for sy in sp["ys"]:
+                    p.drawLine(QPointF(-2, sy), QPointF(w + 2, sy))
+                if not sp["ok"]:
+                    p.setPen(_pen(C["warn"], 2, Qt.DashLine))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(QRectF(0, 0, w, d), 4, 4)
             bad = not doc.fits(h)
             if bad:
                 p.setPen(_pen(C["bad"], 2))
@@ -279,7 +306,7 @@ class PlanView(QWidget):
             r = self.screen_rect(x, y, w, d)
             if not foot:
                 self._label(p, h, r)
-                if doc.height_over(h) > 0 and r.width() > 22:
+                if (doc.height_over(h) > 0 or not doc.bed_ok(h)) and r.width() > 22:
                     self._warn_icon.paint(p, int(r.right() - 19), int(r.top() + 3), 16, 16)
         # clips
         p.save()

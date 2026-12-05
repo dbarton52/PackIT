@@ -78,7 +78,7 @@ Set the clearance and the pocket depth, and PackIT adds a holder with a pocket s
 
 Click **From a photo…**. Lay the tools on a sheet of paper (Letter, A4, Legal, Tabloid, A3, or type its size) on a darker surface, with a little space between them, and take one photo from roughly above. The whole sheet must be in the picture.
 
-PackIT finds the paper, straightens it, uses its size for the scale, and outlines each tool. If it picked the wrong edges, switch to **Paper** and drag the corners. Move **Sensitivity** right if a shiny or light tool is missed, left if shadows are picked up. Name each tool, untick any you don't want, and set each one's thickness. Then choose:
+PackIT finds the paper, straightens it, uses its size for the scale, and outlines each tool. If it picked the wrong edges, switch to **Paper corners** and drag them into place. Move **Sensitivity** right if a shiny or light tool is missed, left if shadows are picked up. Name each tool, untick any you don't want, and set each one's thickness. Then choose:
 
 - **One tray, tools where they lay**: a pocket for each tool where it lay on the paper.
 - **One tray, packed in neat rows**: tools turned lengthwise and packed in rows no wider than the tray width.

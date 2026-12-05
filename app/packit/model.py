@@ -134,10 +134,11 @@ PSPEC = {
     "cradle": [("len", "Tool length", "mm", 40, 600, False), ("dia", "Tool body diameter", "mm", 10, 150, False)],
     "block": [("w", "Width", "mm", 5, 600, False), ("d", "Depth", "mm", 5, 600, False)],
     "outline": [("depth", "Pocket depth", "mm", 3, 120, False)],
+    "tray": [],
 }
 GEO_NAMES = {"holes": "Round holes", "tubes": "Tube cluster", "slots": "Slots", "hex": "Hex bit strip",
              "cup": "Open cup", "pocket": "Pocket", "cradle": "Lay-flat cradle", "block": "Filler block",
-             "outline": "Traced outline", "gfbin": "Gridfinity bin"}
+             "outline": "Traced outline", "gfbin": "Gridfinity bin", "tray": "Traced tool tray"}
 THROUGH_GEOS = ("holes", "slots")
 
 PROFILES = [
@@ -231,6 +232,14 @@ def geom(g, p):
                      "a": 0, "rx": nd / 2})
         nr = min(10, p["dia"] * .45)
         cuts.append({"t": "r", "x": E + bl * .5, "y": d / 2, "w": 2 * nr, "h": d, "a": 0, "rx": nr * .6, "notch": True})
+    elif g == "tray":
+        w, d = p["ow"], p["od"]
+        for t in p.get("tools", []):
+            cuts.append({"t": "p", "pts": [tuple(q) for q in t["pts"]], "depth": t.get("depth", 12.0)})
+        for t in p.get("tools", []):
+            if t.get("notch") and p.get("notches", True):
+                x, y, r = t["notch"]
+                cuts.append({"t": "c", "x": x, "y": y, "r": r, "notch": True, "depth": t.get("depth", 12.0)})
     elif g == "outline":
         w, d = p["ow"], p["od"]
         cuts.append({"t": "p", "pts": [tuple(q) for q in p["pts"]]})

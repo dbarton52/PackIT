@@ -159,6 +159,7 @@ class LibraryPanel(QWidget):
     customAdded = Signal(dict)
     customRemoved = Signal(int)
     traceWanted = Signal()
+    photoWanted = Signal()
 
     def __init__(self, host):
         super().__init__()
@@ -242,6 +243,11 @@ class LibraryPanel(QWidget):
         tr.setToolTip("Make a holder shaped like your tool, from a photo, a DXF drawing or a 3D scan")
         tr.clicked.connect(self.traceWanted.emit)
         lay.addWidget(tr)
+        ph = QPushButton(icon("photo"), " Trace tools from a photo…")
+        ph.setObjectName("Dashed")
+        ph.setToolTip("Lay several tools on a sheet of paper, take one photo, and get a tray shaped to them all")
+        ph.clicked.connect(self.photoWanted.emit)
+        lay.addWidget(ph)
         btn = QPushButton(icon("plus"), " New custom holder")
         btn.setObjectName("Dashed")
         lay.addWidget(btn)

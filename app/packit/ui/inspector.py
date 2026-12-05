@@ -307,6 +307,25 @@ class Inspector(QWidget):
                 le.committed.connect(lambda v, key=key, lo=lo, hi=hi: self._int(
                     v, lambda x, v=v: x["p"].update({key: max(lo, min(hi, int(v)))}), change))
             sec.add(label, le)
+        if h["geo"] == "tray":
+            sec.note("Traced from a photo: %d pocket%s. Pocket depth per tool:" % (
+                len(h["p"]["tools"]), "" if len(h["p"]["tools"]) == 1 else "s"))
+            for i, t in enumerate(h["p"]["tools"]):
+                le = LenEdit(doc, t.get("depth", 12.0))
+                le.setToolTip("How deep the pocket for %s is. About 60%% of the tool's thickness holds it well." %
+                              t.get("name", "this tool"))
+
+                def set_depth(x, v, i=i):
+                    x["p"]["tools"][i]["depth"] = round(max(2.0, min(80.0, v)), 2)
+                    x["h"] = round(max(t2["depth"] for t2 in x["p"]["tools"]) + x["p"].get("floor", 3.0), 2)
+                le.committed.connect(lambda v, set_depth=set_depth: self._len(
+                    v, lambda x, v=v: set_depth(x, v), False, change))
+                sec.add(t.get("name", "Tool %d" % (i + 1))[:22], le)
+            cb = QCheckBox("Finger notches")
+            cb.setToolTip("A round scoop beside each pocket so you can get a finger under the tool")
+            cb.setChecked(bool(h["p"].get("notches", True)))
+            cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notches=on)))
+            sec.add(None, cb)
         if h["geo"] == "outline":
             sec.note("Traced from %s. Trace the tool again to change the outline." % (h["p"].get("src") or "a photo"))
             cb = QCheckBox("Finger notch to lift the tool out")

@@ -94,6 +94,8 @@ class MainWindow(QMainWindow):
         A("delete", "De&lete", [QKeySequence.Delete, "Backspace"], "del")
         A("savepreset", "Save holder to &my holders")
         A("trace", "&Trace a tool outline…", "Ctrl+T", "trace", "Make a holder shaped like your tool (Ctrl+T)")
+        A("tracephoto", "Trace tools from a &photo…", "Ctrl+Shift+P", "photo",
+          "Lay several tools on a sheet of paper, take one photo, and get a tray shaped to them all (Ctrl+Shift+P)")
         A("plan", "&Plan view", "1", "plan")
         A("3d", "&3D preview", "2", "cube")
         A("surface", "Next &layer (floor, trays, lid)", "L")
@@ -112,6 +114,7 @@ class MainWindow(QMainWindow):
         self.acts["foot"].setCheckable(True)
         self.acts["export"].setIconText("Export…")
         self.acts["trace"].setIconText("Trace a tool…")
+        self.acts["tracephoto"].setIconText("From a photo…")
         self.acts["box"].setIconText("Box settings")
         self.acts["foot"].setIconText("Footprint")
 
@@ -133,7 +136,7 @@ class MainWindow(QMainWindow):
         f.addSeparator()
         f.addAction(a["exit"])
         e = mb.addMenu("&Edit")
-        for k in ("undo", "redo", None, "dup", "rotate", "delete", None, "trace", "savepreset"):
+        for k in ("undo", "redo", None, "dup", "rotate", "delete", None, "trace", "tracephoto", "savepreset"):
             e.addSeparator() if k is None else e.addAction(a[k])
         v = mb.addMenu("&View")
         for k in ("plan", "3d", "surface", "layerup", "layerdown", None, "zoomin", "zoomout", "zoomfit"):
@@ -198,6 +201,8 @@ class MainWindow(QMainWindow):
         tb.addWidget(sp)
         tb.addAction(self.acts["trace"])
         tb.widgetForAction(self.acts["trace"]).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tb.addAction(self.acts["tracephoto"])
+        tb.widgetForAction(self.acts["tracephoto"]).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         tb.addSeparator()
         tb.addAction(self.acts["export"])
         eb = tb.widgetForAction(self.acts["export"])
@@ -292,6 +297,7 @@ class MainWindow(QMainWindow):
         lib.customAdded.connect(self._custom_added)
         lib.customRemoved.connect(self._custom_removed)
         lib.traceWanted.connect(lambda: self.command("trace"))
+        lib.photoWanted.connect(lambda: self.command("tracephoto"))
         self.plate.status.connect(self.say)
         self.plate.cursorMoved.connect(self._cursor)
         self.plate.footChanged.connect(lambda: self._later.start())
@@ -941,6 +947,15 @@ class MainWindow(QMainWindow):
                 self._custom_added(dlg.entry)
                 self.say("Added %s to My holders. Drag it into the box, or double-click it to place it." %
                          dlg.entry["name"])
+        elif name == "tracephoto":
+            from .photo_dialog import PhotoTraceDialog
+            dlg = PhotoTraceDialog(self, doc, self.settings)
+            if dlg.exec() and dlg.entries:
+                for e in dlg.entries:
+                    self._custom_added(e)
+                self.say("Added %s to My holders. Drag %s into the box, or double-click to place %s." % (
+                    dlg.entries[0]["name"] if len(dlg.entries) == 1 else "%d holders" % len(dlg.entries),
+                    "it" if len(dlg.entries) == 1 else "them", "it" if len(dlg.entries) == 1 else "one"))
         elif name in ("plan", "3d"):
             if name == "3d" and self.foot:
                 self.set_foot(False)

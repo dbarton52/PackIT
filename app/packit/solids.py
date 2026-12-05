@@ -286,8 +286,8 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
                 depth = H - fl
             for c in g["cuts"]:
                 cs = cut_cs(c, ox, oy)
-                z0 = -1.0 if through else H - depth
-                if c.get("notch"):
+                z0 = -1.0 if through else H - (min(H - fl, float(c["depth"])) if c.get("depth") else depth)
+                if c.get("notch") and not c.get("depth"):
                     z0 = max(z0, H - depth)
                 cuts.append(prism(cs, z0, H + 1))
         if geo == "gfbin" and p.get("lip", True) and H > M.GF_LIP + fl + 1:

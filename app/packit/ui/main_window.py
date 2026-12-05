@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
     def __init__(self, path=None):
         super().__init__()
         from . import tips, tiptext  # noqa: F401  (tiptext fills the tip table)
+        from ..bins.ui import tiptext as _bins_tiptext  # noqa: F401  (tool makers and the tray editor open from here too)
         tips.install()
         self.settings = QSettings(APP_NAME, APP_NAME)
         self.doc = M.Doc()
@@ -354,6 +355,7 @@ class MainWindow(QMainWindow):
         lib.customRemoved.connect(self._custom_removed)
         lib.traceWanted.connect(lambda: self.command("trace"))
         lib.photoWanted.connect(lambda: self.command("tracephoto"))
+        lib.toolWanted.connect(self.new_shaped_tool)
         self.plate.status.connect(self.say)
         self.plate.cursorMoved.connect(self._cursor)
         self.plate.footChanged.connect(lambda: self._later.start())
@@ -971,6 +973,10 @@ class MainWindow(QMainWindow):
         doc = self.doc
         h = copy.deepcopy(h)
         h["id"] = doc.next_id()
+        if h["geo"] == "shaped":
+            # deep enough for the pockets over this plate's sockets
+            from .. import shaped
+            h["h"] = max(float(h["h"]), shaped.needed_height(h["p"], self._shaped_floor()))
         if self.mutate(lambda: doc.holders().append(h)):
             self.sel = h["id"]
             self.refresh()
@@ -990,6 +996,58 @@ class MainWindow(QMainWindow):
                 self.say("Placed %s in the first free spot%s." % (h["name"], ", turned to fit" if rot else ""))
                 return
         self.say("There's no free spot big enough for %s. Make room or shrink it." % entry["name"], True)
+
+    # ------------------------------------------------------------------ shaped tool pockets
+    def _shaped_floor(self):
+        from .. import solids as S
+        return S.socket_floor(self.doc) if self.doc.grid_on() else S.FLOOR
+
+    def new_shaped_tool(self, kind):
+        """Make a tool for the library (3D scan, photos on the marker sheet, or measurements) and drop a holder
+        with its pocket into the box."""
+        from .. import shaped
+        from ..bins import model as BM
+        from ..bins.ui.tool_maker import PhotoToolDialog, ScanToolDialog, TemplateToolDialog
+        tdoc = BM.Doc()
+        tdoc.d["units"] = self.doc.d["units"]
+        dlg = {"scan": ScanToolDialog, "photo": PhotoToolDialog, "template": TemplateToolDialog}[kind](self, tdoc)
+        if not dlg.exec() or not dlg.saved:
+            return
+        self.library.rebuild()
+        for sh in dlg.saved:
+            self.auto_place(shaped.lib_entry(sh, self.doc.d["units"]))
+
+    def edit_shaped(self, hid):
+        """Open the tool tray editor on a holder of shaped pockets."""
+        from .. import shaped
+        from ..bins.ui.tray_editor import TrayEditor
+        h = self.doc.find(hid)
+        if h is None or h["geo"] != "shaped":
+            return
+        fl = self._shaped_floor()
+        tdoc, b = shaped.pseudo(h["p"], self.doc.d["units"])
+        b["label"] = h["name"]
+
+        def heights(bb):
+            p = shaped.from_pseudo({}, bb, ed.wdoc.d.get("tools"))
+            return shaped.needed_height(p, fl), shaped.stick_up(p)
+        ed = TrayEditor(self, tdoc, b, holder=heights)
+        if not ed.exec() or not ed.result:
+            return
+        nb, shapes = ed.result
+
+        def go():
+            hh = self.doc.find(hid)
+            shaped.from_pseudo(hh["p"], nb, shapes)
+            hh["h"] = shaped.needed_height(hh["p"], fl)
+            hh["up"] = round(shaped.stick_up(hh["p"]), 1)
+        if self.mutate(go):
+            hh = self.doc.find(hid)
+            if hh is not None and not self.doc.fits(hh):
+                self.say("%s grew and now overlaps something or runs past the plate. It's outlined in red." %
+                         hh["name"], True)
+            else:
+                self.say("Updated the pockets in %s." % h["name"])
 
     def _custom_added(self, c):
         self.mutate(lambda: self.doc.d["custom"].append(c))

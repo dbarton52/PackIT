@@ -189,10 +189,12 @@ PSPEC = {
     "block": [("w", "Width", "mm", 5, 600, False), ("d", "Depth", "mm", 5, 600, False)],
     "outline": [("depth", "Pocket depth", "mm", 3, 120, False)],
     "tray": [],
+    "shaped": [],
 }
 GEO_NAMES = {"holes": "Round holes", "tubes": "Tube cluster", "slots": "Slots", "hex": "Hex bit strip",
              "cup": "Open cup", "pocket": "Pocket", "cradle": "Lay-flat cradle", "block": "Filler block",
              "outline": "Traced outline", "gfbin": "Gridfinity bin", "tray": "Traced tool tray",
+             "shaped": "Shaped tool pockets",
              "flat": "Lay-flat pockets", "keep": "Keep-clear area", "bump": "Floor bump"}
 THROUGH_GEOS = ("holes", "slots")
 NOPRINT = ("keep", "bump")      # marked on the plan but not printed as holders
@@ -310,6 +312,12 @@ def geom(g, p):
             if t.get("notch") and p.get("notches", True):
                 x, y, r = t["notch"]
                 cuts.append({"t": "c", "x": x, "y": y, "r": r, "notch": True, "depth": t.get("depth", 12.0)})
+    elif g == "shaped":
+        # drawn only: the solid's pockets come from shaped.cavity, which follows each tool's underside
+        from . import shaped
+        w, d = p["w"], p["d"]
+        for kind, pts in shaped.outlines(p):
+            cuts.append({"t": "p", "pts": pts, "shaped": True, "notch": kind == "grab"})
     elif g == "outline":
         w, d = p["ow"], p["od"]
         cuts.append({"t": "p", "pts": [tuple(q) for q in p["pts"]]})

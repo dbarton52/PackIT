@@ -7,6 +7,14 @@ from . import tips
 _LEN = " Type a number, a fraction such as 4 3/4, or add mm or in."
 
 TABLE = {
+    # ------------------------------------------------------------ the tool library: shaped pockets
+    "Add a tool": "Save a tool to your library, then drop a holder whose pocket follows the tool's underside. "
+                  "The same tools go in drawers of bins too.",
+    "From a 3D scan": "Make the tool from a scan file (STL, OBJ, 3MF or PLY), such as one from a Pika or Creality "
+                      "scanner. The pocket follows its exact underside.",
+    "From photos on the marker sheet": "Photograph the tool on the printed marker sheet, from the top and "
+                                       "optionally the side, for its outline and thickness",
+    "From measurements": "Pick a kind of tool (screwdriver, wrench, socket…) and type in a few sizes",
     # ------------------------------------------------------------ main window: plan bar, 3D bar, menus
     "Plan": "Show the box from above, where you place and move holders (1)",
     "3D": "Show a 3D preview of the parts as they will print (2)",

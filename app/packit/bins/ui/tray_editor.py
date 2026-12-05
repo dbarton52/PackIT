@@ -213,10 +213,14 @@ class TrayCanvas(QWidget):
 
 
 class TrayEditor(QDialog):
-    def __init__(self, host, doc, b):
+    def __init__(self, host, doc, b, holder=None):
+        """holder: for a holder of shaped pockets in a tool box insert, a function (bin) -> (height, stick-up)
+        in mm; the tray then has no walls of its own and the heights shown are the holder's."""
         super().__init__(host)
         self.host = host
-        self.setWindowTitle("Tool tray: %s" % (b.get("label") or M.dims(doc.d, b["w"], b["d"])))
+        self.holder = holder
+        self.setWindowTitle(("Shaped pockets: %s" if holder else "Tool tray: %s") %
+                            (b.get("label") or M.dims(doc.d, b["w"], b["d"])))
         self.wdoc = M.Doc(copy.deepcopy(doc.d))
         self.b = self.wdoc.find(b["id"], doc.level_of(b)) or copy.deepcopy(b)
         if not self.b.get("tray"):
@@ -385,6 +389,26 @@ class TrayEditor(QDialog):
         self.accept()
 
     # ---------------------------------------------------------- right panel
+    def _heights(self, doc, d, b):
+        if self.holder:
+            hh, up = self.holder(b)
+            return ("Holder: %s tall, so every pocket fits with a floor under it.\nThe tallest tool sticks up %s "
+                    "above it." % (M.with_unit(d, hh), M.with_unit(d, up)))
+        n = TT.numbers(doc, b)
+        lines = ["Walls: %s%s" % (M.with_unit(d, n["H"]), (" (%d × 7 mm units)" % n["gf_units_h"]) if n["gf_units_h"] else ""),
+                 "Insert surface: %s from the bottom" % M.with_unit(d, n["insert"])]
+        if n["stacking"]:
+            lines.append("A bin stacked on top rests at %s; the tallest tool reaches %s." % (
+                M.with_unit(d, n["seat"]), M.with_unit(d, n["need"] - TT.TOP_ROOM)))
+        else:
+            lines.append("Nothing stacks on this bin; the tools stick up above it.")
+        lh = self.host.doc.level_height(self.host.doc.level_of(self.host.doc.find(b["id"]) or b)) \
+            if self.host.doc.find(b["id"]) else None
+        if lh and n["H"] > lh + 1e-6:
+            lines.append("That's taller than the level (%s). Raise the drawer height or lower the tools." %
+                         M.with_unit(d, lh))
+        return "\n".join(lines)
+
     def _fill_problems(self):
         if self.problems:
             self._prob_lbl.setText("\n".join("• " + m for m, _ in self.problems))
@@ -478,13 +502,14 @@ class TrayEditor(QDialog):
             w = QWidget()
             w.setLayout(row)
             sec.add(None, w)
-        wm = QComboBox()
-        for k, lab in TT.WALL_MODES:
+        wm = QComboBox() if not self.holder else None
+        for k, lab in (TT.WALL_MODES if wm is not None else []):
             wm.addItem(lab, k)
-        wm.setCurrentIndex([k for k, _ in TT.WALL_MODES].index(st["walls"]))
-        wm.currentIndexChanged.connect(lambda _=0: (b["tray"].update(walls=wm.currentData()), self._changed()))
-        sec.add("Outer walls", wm)
-        if st["walls"] == "custom":
+        if wm is not None:
+            wm.setCurrentIndex([k for k, _ in TT.WALL_MODES].index(st["walls"]))
+            wm.currentIndexChanged.connect(lambda _=0: (b["tray"].update(walls=wm.currentData()), self._changed()))
+            sec.add("Outer walls", wm)
+        if wm is not None and st["walls"] == "custom":
             wh = LenEdit(doc, st.get("wallH"), placeholder_mm=TT.height(doc, b))
             wh.committed.connect(edit(lambda v: b["tray"].update(wallH=v)))
             sec.add("Wall height", wh)
@@ -517,20 +542,7 @@ class TrayEditor(QDialog):
 
         sec = Section("Heights", key="tray-heights")
         try:
-            n = TT.numbers(doc, b)
-            lines = ["Walls: %s%s" % (M.with_unit(d, n["H"]), (" (%d × 7 mm units)" % n["gf_units_h"]) if n["gf_units_h"] else ""),
-                     "Insert surface: %s from the bottom" % M.with_unit(d, n["insert"])]
-            if n["stacking"]:
-                lines.append("A bin stacked on top rests at %s; the tallest tool reaches %s." % (
-                    M.with_unit(d, n["seat"]), M.with_unit(d, n["need"] - TT.TOP_ROOM)))
-            else:
-                lines.append("Nothing stacks on this bin; the tools stick up above it.")
-            lh = self.host.doc.level_height(self.host.doc.level_of(self.host.doc.find(b["id"]) or b)) \
-                if self.host.doc.find(b["id"]) else None
-            if lh and n["H"] > lh + 1e-6:
-                lines.append("That's taller than the level (%s). Raise the drawer height or lower the tools." %
-                             M.with_unit(d, lh))
-            sec.note("\n".join(lines))
+            sec.note(self._heights(doc, d, b))
         except Exception as e:
             traceback.print_exc()
             sec.note(str(e), True)

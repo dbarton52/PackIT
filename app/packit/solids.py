@@ -315,7 +315,12 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
     else:
         solid = prism(body_cs, 0, H)
         cuts = []
-        if geo in ("cup", "gfbin"):
+        if geo == "shaped":
+            from . import shaped
+            cav = shaped.cavity(p, H, fl)
+            if cav is not None:
+                cuts.append(cav.translate((ox, oy, 0)))
+        elif geo in ("cup", "gfbin"):
             cuts += [prism(cs_poly(PL.rounded_rect(c["x"] + ox, c["y"] + oy, c["w"], c["h"], 1.5, 4)), fl, H + 1)
                      for c in g["divs"]]
         elif geo != "block":
@@ -378,7 +383,7 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
     ex = union(extra)
     if ex is not None:
         solid = solid - ex
-    if doc.plate.get("hollow") and not feet and geo not in ("tubes", "cup", "gfbin", "block") and H >= 18:
+    if doc.plate.get("hollow") and not feet and geo not in ("tubes", "cup", "gfbin", "block", "shaped") and H >= 18:
         cav = hollow_cavity(doc, h, body_cs, bottoms, ox, oy, ud, H, sockets, pockets, adj)
         if cav is not None:
             solid = solid - cav

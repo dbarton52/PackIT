@@ -161,6 +161,7 @@ class LibraryPanel(QWidget):
     customRemoved = Signal(int)
     traceWanted = Signal()
     photoWanted = Signal()
+    toolWanted = Signal(str)          # make a tool for shaped pockets: "scan", "photo" or "template"
 
     def __init__(self, host):
         super().__init__()
@@ -213,6 +214,7 @@ class LibraryPanel(QWidget):
         for cat, title in M.CATS:
             if cat == "filler":
                 self._mine(lay, doc)
+                self._tools(lay, doc)
             self._group(lay, title)
             for key, c, *_ in M.LIBRARY:
                 if c == cat:
@@ -228,6 +230,42 @@ class LibraryPanel(QWidget):
         old = self.scroll.verticalScrollBar().value()
         self.scroll.setWidget(body)
         self.scroll.verticalScrollBar().setValue(old)
+
+    def _tools(self, lay, doc):
+        """The saved tools (the same library the drawers of bins use), each as a holder whose pocket
+        follows the tool's underside."""
+        from .. import shaped
+        from ..bins.ui import tool_library as TL
+        self._group(lay, "My tools: shaped pockets")
+        try:
+            tools = TL.load_all()
+        except Exception:
+            tools = []
+        cache = self.__dict__.setdefault("_shaped", {})
+        for sh in tools:
+            k = (sh["id"], sh.get("name"), doc.d["units"])
+            if k not in cache:
+                try:
+                    cache[k] = shaped.lib_entry(sh, doc.d["units"])
+                except Exception:
+                    continue
+            lay.addWidget(LibItem(self, cache[k], self._sub(cache[k])))
+        if not tools:
+            n = QLabel("Save a tool once and use it here and in drawers of bins: its pocket follows the tool's "
+                       "underside, so it sits snugly.")
+            n.setObjectName("Hint")
+            n.setWordWrap(True)
+            n.setContentsMargins(6, 0, 6, 4)
+            lay.addWidget(n)
+        from PySide6.QtWidgets import QMenu
+        add = QPushButton(icon("plus"), " Add a tool…")
+        add.setObjectName("Dashed")
+        m = QMenu(add)
+        for kind, text in (("scan", "From a 3D scan…"), ("photo", "From photos on the marker sheet…"),
+                           ("template", "From measurements…")):
+            m.addAction(text, lambda kind=kind: self.toolWanted.emit(kind))
+        add.setMenu(m)
+        lay.addWidget(add)
 
     def _mine(self, lay, doc):
         self._group(lay, "My holders")

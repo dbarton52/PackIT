@@ -333,6 +333,25 @@ class Inspector(QWidget):
             cb.setChecked(bool(h["p"].get("notches", True)))
             cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notches=on)))
             sec.add(None, cb)
+        if h["geo"] == "shaped":
+            from .. import shaped
+            from ..solids import FLOOR, socket_floor
+            names = [(h["p"].get("shapes") or {}).get(t["ref"], {}).get("name") or "a tool"
+                     for t in h["p"].get("tools") or []]
+            sec.note("Pockets shaped to the underside of %s." % (", ".join(names) if names else "no tools yet"))
+            arr = QPushButton("Arrange tools and pockets…")
+            arr.setObjectName("Primary")
+            arr.setToolTip("Add or remove tools, move and turn them, and set how deep each sinks in and how much "
+                           "finger room it gets")
+            arr.clicked.connect(lambda: host.edit_shaped(h["id"]))
+            sec.add(None, arr)
+            fl = socket_floor(doc) if doc.grid_on() else FLOOR
+            need = shaped.needed_height(h["p"], fl)
+            if float(h["h"]) < need - 0.05:
+                sec.note("The deepest pocket needs the holder %s tall; at this height the pockets are cut "
+                         "shallower." % M.with_unit(d, need), True)
+            for msg in shaped.problems(h["p"]):
+                sec.note(msg, True)
         if h["geo"] == "outline":
             sec.note("Traced from %s. Trace the tool again to change the outline." % (h["p"].get("src") or "a photo"))
             cb = QCheckBox("Finger notch to lift the tool out")

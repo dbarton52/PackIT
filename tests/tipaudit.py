@@ -132,10 +132,54 @@ def states(app, tmp=None):
         app.processEvents()
         out += missing(d, "photo/custom")
     d.close()
+    out += shaped_states(app, w)
     out += bins_states(app, w)
     w.dirty = False
     w.close()
     return _uniq(out)
+
+
+def shaped_states(app, w):
+    """Shaped tool pockets: the tool library in the holder list, a shaped holder, its editor and the tool makers."""
+    from packit import shaped
+    from packit.bins import model as BM, toolshape as TS
+    from packit.bins.ui import tool_library as TL
+    out = []
+    sh = TS.shape_from_template("screwdriver", {})
+    TL.save(sh)
+    w.library.rebuild()
+    app.processEvents()
+    out += missing(w.library, "library/tools")
+    w.set_surface("floor")
+    keep = list(w.doc.holders())
+    del w.doc.holders()[:]
+    w.auto_place(shaped.lib_entry(sh))
+    h = w.doc.holders()[-1]
+    w.sel = h["id"]
+    w.inspector.refresh()
+    app.processEvents()
+    out += missing(w.inspector, "inspector/shaped")
+    from packit.bins.ui.tray_editor import TrayEditor
+    tdoc, b = shaped.pseudo(h["p"])
+    ed = TrayEditor(w, tdoc, b, holder=lambda bb: (20.0, 5.0))
+    ed.canvas.sel = 0
+    ed._side()
+    ed.show()
+    app.processEvents()
+    out += missing(ed, "shaped/editor")
+    ed.close()
+    from packit.bins.ui.tool_maker import PhotoToolDialog, ScanToolDialog, TemplateToolDialog
+    for cls in (ScanToolDialog, PhotoToolDialog, TemplateToolDialog):
+        d = cls(w, BM.Doc())
+        d.show()
+        app.processEvents()
+        out += missing(d, "toolmaker/" + cls.__name__)
+        d.close()
+    w.doc.holders()[:] = keep
+    w.sel = None
+    TL.delete(sh["id"])
+    w.library.rebuild()
+    return out
 
 
 def bins_states(app, w):

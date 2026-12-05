@@ -1,8 +1,8 @@
 # PackIT
 
-Design 3D-printable holders that pack out a tool box on Windows. Measure the inside of any tool box, tool bag or tool chest drawer, drag holders into a to-scale plan, and export every part ready to print.
+Design 3D-printable organisers on Windows: holders that pack out a tool box, and bins that fill a drawer. Measure the inside of any tool box, tool bag, tub or drawer, drag holders or bins into a to-scale plan, and export every part ready to print.
 
-PackIT is a fork of [BinMaker](https://github.com/dbarton52/binmaker) and works the same way, with holders for tools instead of drawer bins. It isn't tied to any brand of box: you set the size and shape.
+Since version 2.0 PackIT includes everything that was in [BinMaker](https://github.com/dbarton52/binmaker): drawers of bins with levels, the bin editor, tool trays with pockets shaped to each tool, and bins that match the Drawer Bin Generator add-in for Fusion 360. It isn't tied to any brand of box: you set the size and shape.
 
 ## Install
 
@@ -27,7 +27,59 @@ Press **F1** for keyboard shortcuts. Rest the pointer on any control to see what
 
 ### Several containers
 
-Click **+ Container** above the plan to lay out another drawer, tub or case in the same project. Each has a tab of its own with its own size, layout and undo history. Double-click a tab to rename it, or right-click it to copy or remove it. On export, tick **Every container in this project** to write each one into its own folder, with one print list for the whole project.
+Click **+ Container** above the plan to lay out another drawer, tub or case in the same project, and choose what it is:
+
+- **Tool box insert**: holders on a base plate, as above.
+- **Drawer of bins**: bins on a drawer floor, in levels, as in BinMaker.
+
+Each has a tab of its own with its own size, layout and undo history. A drawer of bins brings its own menus and toolbar while its tab is showing. Double-click a tab to rename it, or right-click it to copy or remove it. On export, tick **Every container in this project** to write each one into its own folder, with one print list for the whole project.
+
+PackIT opens BinMaker's `.binlayout` files too, as a drawer of bins. A project with just one drawer of bins saves as a plain layout BinMaker can still open.
+
+### Drawers of bins
+
+1. Type the drawer's inside width, depth and height in the toolbar. Fractions work: `11 3/4`, `11.75in` or `298mm`.
+2. Drag bins from the left onto the drawer. Press **R** while dragging to turn one 90°. Red means it won't fit there.
+3. Click a bin to set it up on the right: sub-bins or dividers, stacking rim and lid, handle, magnets, scoops, labels, wall and floor thickness.
+4. **Fill leftovers** fills every gap with sized-to-fit bins and filler blocks.
+5. **Add level** puts a tray (or stacked bins) on top of the bins below.
+
+The bins use the same shapes as the Drawer Bin Generator add-in for Fusion 360, so bins from either one stack and fit together.
+
+### Walls and dividers exactly where you want them
+
+Double-click a bin (or select it and press **E**) to open the bin editor. Choose **Built-in walls** (printed with the bin) or **Removable dividers** (separate plates that slide into slots), then:
+
+- Drag any wall or divider, or type the clear space on either side. Walls snap to halves, thirds, quarters and other walls; hold **Alt** to place freely.
+- **Add wall ↕ / ↔** or **Add divider** and click where it goes. Walls can stop at another wall, so compartments can be any size.
+- Give each one its own height, thickness and a notch or finger hole.
+- Heights stop at the lid line, so lids and stacked bins still sit flat, and anything that would hit the centre post or handle is flagged before you apply.
+
+**Design a custom bin…** in the bin list does the same for a new size and saves it under Custom sizes.
+
+### Tool trays: pockets shaped to your tools
+
+Save each tool once in **My tools**, then drop any number of them into a Gridfinity or flat bin. PackIT fills the bin and cuts a pocket for each tool that follows its underside, so a screwdriver's handle sits lower than its shaft.
+
+New to this? Press **Custom tool bin…** under Tool trays (or **Tools > Custom tool bin guide…**) for an animated, step-by-step guide for a Pika scan or for phone photos.
+
+Add a tool from the **Tools** menu (or **Add a tool…** in the bin list) in one of three ways:
+
+- **From a 3D scan.** Load an STL, OBJ, 3MF or PLY in millimetres. The scan doesn't need to be closed: PackIT reads only the tool's underside, so you can even scan just that side. **Lay flat** sets it down the way it rests on a table, and **Check a size** rescales it to a caliper reading.
+- **From photos.** Print the marker sheet (**Tools > Print the marker sheet…**) at 100% and check its line measures 100 mm. Lay the tool between the dashed lines (long tools can lie across two pages taped end to end) and photograph it straight down. The markers set the true size. Add a second photo with the tool rolled onto its side, underside toward the sheet's bottom edge, and the pocket follows its side profile; or just type a thickness. One photo can hold a whole set of wrenches.
+- **From measurements.** Pick a screwdriver, nut driver, socket, bit, pen, chisel, hex key, wrench or flat tool and type a few caliper numbers. Fill in a row per tool to add a whole set at once.
+
+Drag a tool from **My tools** onto the drawer for a tray sized to it, or onto an existing tray to add it. Double-click a tray to place, turn and mirror tools, set how deep each sinks and its clearance, and add finger notches, a finger dip at one end, or a finger channel across the bin. **Arrange** packs the tools; **Size the bin to the tools** grows the bin (in whole Gridfinity units). Walls between pockets thinner than 1.6 mm are flagged.
+
+Tools stick up above the insert. Choose **Outer walls: tall enough to stack** and the walls rise so another bin can sit on top without touching them, or **Low** to leave them open. Pocket outlines export as SVG (from the tray or a single tool) for Fusion 360.
+
+Saved tools live in `%APPDATA%\PackIT\Tools` as `.bintool` files. The first time PackIT 2.0 opens it copies in any tools you saved in BinMaker; layouts keep their own copy, so they open the same on any PC. Older single-scan **Tool cutout bins** still open and print as before.
+
+### Shaped pockets in a tool box insert
+
+The same saved tools work in a tool box insert. They're listed under **My tools: shaped pockets** in the holder list; drag one into the box and its pocket follows the tool's underside, just like in a tool tray. **Add a tool…** under that list makes a new one from a 3D scan, photos on the marker sheet, or measurements, and drops it in.
+
+Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket.
 
 ### Deep tubs and lift-out trays
 
@@ -89,7 +141,7 @@ PackIT finds the paper, straightens it, uses its size for the scale, and outline
 Requires Python 3.12.
 
 ```
-pip install PySide6-Essentials numpy manifold3d pyqtgraph PyOpenGL pytest
+pip install PySide6-Essentials numpy manifold3d pyqtgraph PyOpenGL opencv-python-headless pytest
 python app/main.py
 python -m pytest tests
 ```
@@ -98,4 +150,4 @@ The Windows installer is built on Linux by `packaging/build_windows.sh` (needs `
 
 ## Files
 
-Layouts are saved as `.packit` files, which are plain JSON. A project with several containers keeps them all in one `.packit` file. Settings, your own holders and your saved boxes live in the Windows registry under `HKEY_CURRENT_USER\Software\PackIT`, and error logs in `%LOCALAPPDATA%\PackIT\packit.log`.
+Layouts are saved as `.packit` files, which are plain JSON. PackIT also opens BinMaker's `.binlayout` files. A project with several containers keeps them all in one `.packit` file. Settings, your own holders and your saved boxes live in the Windows registry under `HKEY_CURRENT_USER\Software\PackIT`, saved tools in `%APPDATA%\PackIT\Tools`, and error logs in `%LOCALAPPDATA%\PackIT\packit.log`.

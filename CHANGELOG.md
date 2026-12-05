@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0
+
+PackIT is now the full app: everything that was in BinMaker is part of it.
+
+- **Drawers of bins.** A project's containers can be tool box inserts or drawers of bins. A drawer of bins has BinMaker's bins, sub-bins, dividers, lids, magnets, scoops and labels, **Fill leftovers**, and **levels** stacked on top of each other. Its menus and toolbar take over while its tab is showing. Saving, opening and exporting cover both kinds, and PackIT opens BinMaker's `.binlayout` files.
+- **The bin editor.** Place built-in walls and removable dividers exactly, each with its own height, thickness and notch, and save the result as a custom bin size.
+- **The tool library.** Save a tool once, from a 3D scan, photos on the printed marker sheet, or a few measurements, and use it anywhere. Tools you saved in BinMaker are copied into PackIT's library the first time it opens.
+- **Pockets shaped to the tool's underside**, in tool trays in a drawer and now in tool box inserts too. Drag a saved tool into the box, or put several in one holder with **Arrange tools and pockets…**.
+- **Fusion 360 compatible bins.** Bins use the same shapes as the Drawer Bin Generator add-in, so bins from either one stack and fit together, and pocket outlines export as SVG.
+- Hover tips on every new control.
+
 ## 1.2.0
 
 - **Graduated sizes.** Drill bit indexes, socket sets, hex key stands and wrench racks get one hole or slot per size, each engraved with its size. Pick a set (metric or inch drill bits, hex keys, 1/4 and 3/8 in drive sockets, combination wrenches) or type your own list, such as `10=17.8, 13=19`.

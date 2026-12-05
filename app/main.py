@@ -264,6 +264,18 @@ def _selftest(app, w, out_dir):
         img = cv2.cvtColor(photo.sheet_image("letter", 0, 6), cv2.COLOR_GRAY2BGR)
         fit = photo.detect_sheet(img, "letter")
         log.append("photo markers %d error %.3f mm" % (fit["markers"], fit["err_mm"]))
+        # shaped tool pockets in the tool box insert
+        from packit import exporter, model as M, shaped, solids
+        w.switch_container(0)
+        doc = w.doc
+        e = shaped.lib_entry(toolshape.shape_from_template("screwdriver", {}))
+        h = M.new_holder(doc.next_id(), e["key"], lib_entry=e)
+        del doc.holders()[:]
+        h["x"], h["y"] = doc.first_free(h) or (0, 0)
+        doc.holders().append(h)
+        sol = solids.holder_solid(doc, h)
+        files, warns = exporter.export(doc, w.cache, "unique", ["stl"], os.path.join(out_dir, "shaped_export"))
+        log.append("shaped holder volume %.0f files %d warnings %d" % (sol.volume(), len(files), len(warns)))
         log.append("OK")
         finish()
 

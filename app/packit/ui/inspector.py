@@ -215,6 +215,7 @@ class Inspector(QWidget):
             over = doc.height_over(h) > 0
             bt = QPushButton("%s%s    %s×%s" % (h["name"], "  · won't fit" if bad else "  · hits lid" if over else "",
                                                 M.to_units(d, w), M.to_units(d, dd)))
+            bt.setToolTip("Select this holder to change it")
             bt.setStyleSheet("QPushButton{text-align:left;border:0;background:transparent;padding:3px 4px;%s}"
                              "QPushButton:hover{background:#ffffff}" % (
                                  "color:%s;" % C["bad"] if bad else "color:%s;" % C["warnInk"] if over else ""))
@@ -241,6 +242,7 @@ class Inspector(QWidget):
 
         name = QLineEdit(h["name"])
         name.setStyleSheet("font-size:12pt;font-weight:600;padding:4px 6px")
+        name.setToolTip("The holder's name, shown in the list and the print files. Press Enter to keep it.")
         name.editingFinished.connect(lambda: name.text().strip() and name.text().strip() != h["name"] and
                                      change(lambda x, t=name.text().strip(): x.update(name=t)))
         lay.addWidget(name)

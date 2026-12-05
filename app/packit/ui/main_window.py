@@ -33,6 +33,8 @@ IDLE = "Drag a holder from the left into the box. Red means it won't fit there."
 class MainWindow(QMainWindow):
     def __init__(self, path=None):
         super().__init__()
+        from . import tips, tiptext  # noqa: F401  (tiptext fills the tip table)
+        tips.install()
         self.settings = QSettings(APP_NAME, APP_NAME)
         self.doc = M.Doc()
         self.path = None

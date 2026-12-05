@@ -261,6 +261,7 @@ class LibraryPanel(QWidget):
         name.setPlaceholderText("Name, e.g. Torque wrench")
         fl.addWidget(name, 0, 0, 1, 2)
         shape = QComboBox()
+        shape.setToolTip("The kind of cutout your new holder has: slots, round holes or pockets")
         for k, t, _ in CUSTOM_SHAPES:
             shape.addItem(t, k)
         fl.addWidget(shape, 1, 0, 1, 2)

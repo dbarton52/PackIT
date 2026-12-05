@@ -512,6 +512,7 @@ class ExportDialog(QDialog):
         default = settings.value("export/folder", "") or os.path.join(os.path.expanduser("~"), "Documents",
                                                                        "PackIT exports")
         self.folder = QLineEdit(default)
+        self.folder.setToolTip("The folder the print files go in")
         b = QPushButton("Browse…")
         b.clicked.connect(self._browse)
         row.addWidget(self.folder, 1)

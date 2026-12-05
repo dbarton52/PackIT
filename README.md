@@ -20,10 +20,29 @@ Windows may show a SmartScreen warning the first time, because the installer isn
 1. Pick a box from the list in the toolbar, or type its inside width, depth and height. Fractions work: `19 3/4`, `19.75in` or `500mm`. **Box settings** has the corner radius, the lid depth, the base plate, the peg spacing and your printer's bed size.
 2. Drag holders from the left into the box. Press **R** while dragging to turn one. Red means it won't fit there. Double-click a holder in the list to drop it in the first free spot.
 3. Click a holder to change it on the right: how many holes or slots, their size and spacing, the holder's height, how far the tool sticks up, and an engraved label.
-4. Switch to **Lid organiser** to lay out the inside of the lid.
-5. **Export…** writes 3MF, STL, OBJ, PLY or GLB files and a print list.
+4. Switch to **Lid organiser** to lay out the inside of the lid, or click **+ Tray** to add a lift-out tray above the floor.
+5. **Export…** writes 3MF, STL, OBJ, PLY or GLB files, a print list, and a layout and inventory sheet to print.
 
-Press **F1** for keyboard shortcuts.
+Press **F1** for keyboard shortcuts. Rest the pointer on any control to see what it does.
+
+### Several containers
+
+Click **+ Container** above the plan to lay out another drawer, tub or case in the same project. Each has a tab of its own with its own size, layout and undo history. Double-click a tab to rename it, or right-click it to copy or remove it. On export, tick **Every container in this project** to write each one into its own folder, with one print list for the whole project.
+
+### Deep tubs and lift-out trays
+
+Plastic tubs are often wider at the rim than at the floor. In **Box settings**, set **Width at the rim** and **Depth at the rim** as well as the floor size. Holders stay straight, but each lift-out tray is made bigger to follow the walls at its height.
+
+Click **+ Tray** to add a tray. It stands on legs that rest on the layer below; PackIT puts them where there's no holder, and **Find free spots for legs** moves them again after you rearrange. Set the tray's height above the floor, its rim, handles and legs on the right. Tick **All layers** in the 3D view to see the stack.
+
+### Sizes, splitting and printing
+
+- **Graduated sizes.** Drill bit indexes, socket sets, hex key stands and wrench racks have a **Sizes from** list on the right. Pick a set or type your own sizes, such as `1, 1.5, 2` or `10=17.8, 13=19` when the mark isn't the size. Each hole or slot gets its size engraved beside it.
+- **Too big for the bed.** A holder bigger than your print bed is outlined, and with **Split holders bigger than the bed into pieces** on (Box settings), it's cut into pieces that clip together. The dashed lines show the seams.
+- **Part IDs.** Plate tiles and pieces get a short ID engraved underneath, such as F1, L2, T1-3 or A1, so you know where each goes. The layout sheet shows the same IDs.
+- **Printing options** in Box settings: hole size adjust (for printers that print holes tight), infill and filament price for the estimate, label style (engraved, raised or two-colour inlay), hollow holders, Gridfinity magnet and screw holes.
+- **Fit test.** Choose **Fit test** in Export to print just the top 6 mm of each holder and check your tools drop in.
+- **Keep-clear areas and floor bumps** are in the **More tools** group. **Box > Reserve space for an STL…** marks the footprint of something you already have.
 
 ### How the parts fit together
 
@@ -55,6 +74,16 @@ Click **Trace a tool…** and choose:
 
 Set the clearance and the pocket depth, and PackIT adds a holder with a pocket shaped like the tool, plus a finger notch, to **My holders**.
 
+### Trace several tools from one photo
+
+Click **From a photo…**. Lay the tools on a sheet of paper (Letter, A4, Legal, Tabloid, A3, or type its size) on a darker surface, with a little space between them, and take one photo from roughly above. The whole sheet must be in the picture.
+
+PackIT finds the paper, straightens it, uses its size for the scale, and outlines each tool. If it picked the wrong edges, switch to **Paper** and drag the corners. Move **Sensitivity** right if a shiny or light tool is missed, left if shadows are picked up. Name each tool, untick any you don't want, and set each one's thickness. Then choose:
+
+- **One tray, tools where they lay**: a pocket for each tool where it lay on the paper.
+- **One tray, packed in neat rows**: tools turned lengthwise and packed in rows no wider than the tray width.
+- **A separate holder for each tool.**
+
 ## Building from source
 
 Requires Python 3.12.
@@ -69,4 +98,4 @@ The Windows installer is built on Linux by `packaging/build_windows.sh` (needs `
 
 ## Files
 
-Layouts are saved as `.packit` files, which are plain JSON. Settings, your own holders and your saved boxes live in the Windows registry under `HKEY_CURRENT_USER\Software\PackIT`, and error logs in `%LOCALAPPDATA%\PackIT\packit.log`.
+Layouts are saved as `.packit` files, which are plain JSON. A project with several containers keeps them all in one `.packit` file. Settings, your own holders and your saved boxes live in the Windows registry under `HKEY_CURRENT_USER\Software\PackIT`, and error logs in `%LOCALAPPDATA%\PackIT\packit.log`.

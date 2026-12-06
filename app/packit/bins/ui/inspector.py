@@ -698,8 +698,17 @@ class Inspector(QWidget):
             le.committed.connect(lambda v, kk=kk: v not in (None, "bad") and self._set_bed(kk, v))
             h.addWidget(le)
         sec.add("Bed size", row)
-        sec.note("Used to split baseplates and trays into tiles, and to warn when a bin is bigger than your bed. "
-                 "Every container in the project uses the same printer bed.")
+        le = LenEdit(doc, d["bed"].get("edge") or 0.0)
+        le.e.setPlaceholderText("0")
+        le.setToolTip("How much of the bed's outside edge the printer can't print on, each side. "
+                      "A 256 mm bed that prints parts up to 245 mm has about 5.5 mm.")
+        le.committed.connect(lambda v: v not in ("bad",) and self._set_bed("edge", max(0.0, v or 0.0)))
+        sec.add("Unprintable edge", le)
+        from ...model import usable_bed
+        u = usable_bed(d["bed"])
+        sec.note("Parts fit in %s × %s. Used to split baseplates and trays into tiles, and to warn when a bin is "
+                 "bigger than that. Every container in the project uses the same printer bed." % (
+                     M.to_units(d, u["x"]), M.with_unit(d, u["y"])))
         self.lay.addWidget(sec)
 
         P = doc.plate_rect()

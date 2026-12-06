@@ -836,14 +836,18 @@ def _bump_recesses(doc, solid, holders, top):
 def gf_plate_solid(doc, cs, holders):
     """A Gridfinity baseplate: an open frame with a pocket for every cell. Strips too thin
     for a cell stay solid, as filler against the wall."""
+    f = doc.gf_floor()
     solid = prism(cs, 0, M.GF_PLATE_H)
     pockets = union([gf_pocket(c) for c in doc.gf_cells()])
     if pockets is not None:
         solid = solid - pockets
+    if f > 0:
+        # a solid floor under the grid carries the dovetails that lock the pieces together
+        solid = union([prism(cs, 0, f + 0.01), solid.translate((0, 0, f))])
     thr = union_cs([c for h in holders for c in through_cuts(doc, h)])
     if not thr.is_empty():
-        solid = solid - prism(thr, -1, M.GF_PLATE_H + 1)
-    return _bump_recesses(doc, solid, holders, M.GF_PLATE_H)
+        solid = solid - prism(thr, -1, M.GF_PLATE_H + f + 1)
+    return _bump_recesses(doc, solid, holders, M.GF_PLATE_H + f)
 
 
 def _dove_cs(sx, sy, vertical, grow=0.0):
@@ -869,9 +873,11 @@ def _tile_solids(doc, surface):
     nx, ny = len(xs) - 1, len(ys) - 1
     P = doc.plate_poly()
     top = max(doc.plate["t"] + PEG_H, M.GF_PLATE_H) + 2 + (doc.plate["t"] if doc.is_tray() else 0)
+    if doc.gf_on() and doc.joined():
+        top = doc.gf_floor()          # Gridfinity dovetails live in the floor; the grid above is cut straight
     big = 1e4
-    # Gridfinity tiles are cut between cells and butt together: the bins hold them in line
-    joint = doc.plate["joint"] == "dovetail" and not doc.gf_on()
+    # Gridfinity tiles are cut between cells; with no floor they butt together and the bins hold them in line
+    joint = doc.joined() and (not doc.gf_on() or doc.gf_floor() > 0)
     tabs_into = {}           # tile index -> [tab prisms owned by its neighbour, to cut away]
     tabs_own = {}
     if joint:
@@ -962,7 +968,7 @@ def parts_for(doc, surfaces=None, whole_plate=False):
         gf = sd.gf_on()
         riser = P["riser"] if s == "floor" and P["mount"] not in ("loose", "gridfinity") else 0.0
         z_plate = riser + sd.surface_z(s) if s != "lid" else 0.0
-        z_h = sd.base_z(s) if not gf or tray else 0.0
+        z_h = sd.base_z(s)
         if gf and tray:
             z_h = sd.surface_z(s) + P["t"]
         skey = _key(common, s, sd.surface_z(s), tray)
@@ -998,7 +1004,7 @@ def parts_for(doc, surfaces=None, whole_plate=False):
             low = sd.below(s)
             ld = M.Doc(doc.snapshot())
             ld.d["surface"] = low
-            zl = ld.base_z(low) if not ld.gf_on() else (0.0 if low == "floor" else ld.surface_z(low) + P["t"])
+            zl = ld.base_z(low) if not ld.gf_on() else (ld.gf_floor(low) if low == "floor" else ld.surface_z(low) + P["t"])
             lpd = ld.plate_size()[1]
             lo = ld.origin()
             lsx, lsy = lo[0] - o0[0], pd0 - (lo[1] - o0[1]) - lpd

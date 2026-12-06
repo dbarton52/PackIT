@@ -4,7 +4,7 @@ import copy
 import json
 import os
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
                                QFrame, QInputDialog, QLabel, QLayout, QLineEdit, QPushButton, QRadioButton, QScrollArea,
                                QVBoxLayout, QWidget)
@@ -70,7 +70,7 @@ def all_profiles(settings):
 
 NAMES = {"Wt": "width at the rim", "Dt": "depth at the rim", "W": "inside width", "D": "inside depth", "H": "inside height", "r": "corner radius", "lid": "lid depth",
          "t": "plate thickness", "clr": "gap to the walls", "grid": "peg spacing", "riser": "leg height",
-         "bedx": "bed width", "bedy": "bed depth"}
+         "bedx": "bed width", "bedy": "bed depth", "bedEdge": "unprintable edge"}
 
 
 class BoxDialog(QDialog):
@@ -190,16 +190,36 @@ class BoxDialog(QDialog):
             self.f["bed" + k] = le
             g.addWidget(QLabel(t), 0, i * 2)
             g.addWidget(le, 0, i * 2 + 1)
-        g.addWidget(QLabel("Tile joints"), 1, 0)
+        le = LenEdit(doc, P["bed"].get("edge") or 0.0)
+        le.e.setPlaceholderText("0")
+        self.f["bedEdge"] = le
+        g.addWidget(QLabel("Unprintable edge"), 1, 0)
+        g.addWidget(le, 1, 1)
+        self.usable = _hint("")
+        g.addWidget(self.usable, 1, 2, 1, 2)
+
+        def show_usable(*_):
+            try:
+                v = self._values()
+            except (ValueError, AttributeError):
+                return
+            ux, uy = v["bedx"] - 2 * v["bedEdge"], v["bedy"] - 2 * v["bedEdge"]
+            self.usable.setText("Parts fit in %s × %s" % (M.to_units(self.d, ux), M.with_unit(self.d, uy)))
+        for k in ("bedx", "bedy", "bedEdge"):
+            self.f[k].e.textChanged.connect(show_usable)
+        QTimer.singleShot(0, show_usable)
+        g.addWidget(QLabel("Tile joints"), 2, 0)
         self.joint = QComboBox()
         self.joint.addItem("Dovetail", "dovetail")
         self.joint.addItem("Plain butt joint", "none")
-        self.joint.setCurrentIndex(0 if P["joint"] == "dovetail" else 1)
-        g.addWidget(self.joint, 1, 1, 1, 3)
+        self.P0 = copy.deepcopy(P)
+        self.joint.setCurrentIndex(0 if (P.get("gfJoint", "none") if P["mount"] == "gridfinity"
+                                         else P["joint"]) == "dovetail" else 1)
+        g.addWidget(self.joint, 2, 1, 1, 3)
         v.addLayout(g)
         v.addWidget(self.split)
         v.addWidget(_hint("Plates bigger than the bed are split into tiles that lock together, each at least 2 mm "
-                          "inside the bed all round. Every container in the project uses this printer bed."))
+                          "inside the printable area all round. Every container in the project uses this printer bed."))
 
         v.addWidget(_label("Printing"))
         g = QGridLayout()
@@ -303,8 +323,19 @@ class BoxDialog(QDialog):
         self.round.setEnabled(m == "grid")
         self.gf_side.setVisible(gf)
         self.gf_side_label.setVisible(gf)
-        self.joint.setEnabled(not gf)
-        self.joint.setToolTip("Gridfinity plates are cut between cells and simply butt together" if gf else "")
+        # Gridfinity frames are too thin to dovetail, so their joints go in a thin solid floor under the grid
+        self.joint.blockSignals(True)
+        self.joint.setItemText(0, ("Dovetails in a %s floor under the grid" % M.with_unit(self.d, M.GF_FLOOR))
+                               if gf else "Dovetail")
+        self.joint.setItemText(1, "Plain butt joint (the bins hold the pieces in line)" if gf else "Plain butt joint")
+        want = self.P0.get("gfJoint", "none") if gf else self.P0.get("joint", "dovetail")
+        if getattr(self, "_was", None) is not None and (self._was == "gridfinity") != gf:
+            self.joint.setCurrentIndex(0 if want == "dovetail" else 1)
+        self.joint.blockSignals(False)
+        self.joint.setToolTip(("Lock the pieces of a split Gridfinity base together with dovetails in a %s solid "
+                               "floor. Everything in the box sits that much higher." % M.with_unit(self.d, M.GF_FLOOR))
+                              if gf else "How plate tiles join: dovetails lock them together, or butt joints sit "
+                                         "side by side")
         if gf and getattr(self, "_was", None) not in (None, "gridfinity"):
             self.clips.setChecked(False)      # bins sit in their own pockets; clips just get in the way
         self._was = m
@@ -339,8 +370,8 @@ class BoxDialog(QDialog):
                   (1.2 <= v["t"] <= 20, "Plate thickness should be between %s and %s." % (
                       M.with_unit(self.d, 1.2), M.with_unit(self.d, 20))),
                   (0 <= v["clr"] <= 20, "The wall gap should be under %s." % M.with_unit(self.d, 20)),
-                  (v["bedx"] >= 80 and v["bedy"] >= 80, "The print bed should be at least %s each way." %
-                   M.with_unit(self.d, 80)),
+                  (v["bedx"] - 2 * v["bedEdge"] >= 80 and v["bedy"] - 2 * v["bedEdge"] >= 80,
+                   "The printable part of the bed should be at least %s each way." % M.with_unit(self.d, 80)),
                   (0 <= v["riser"] <= 150, "Legs should be under %s." % M.with_unit(self.d, 150)),
                   (0 <= v["lid"] < v["H"], "The lid depth should be less than the box height."),
                   (v["W"] * 0.7 <= (v.get("Wt") or v["W"]) <= v["W"] + v["H"] and
@@ -388,11 +419,16 @@ class BoxDialog(QDialog):
             t.pop("spots", None)          # legs find new spots on the changed box
         doc._leg_cache.clear()
         P.update(t=v["t"], clr=v["clr"], grid=v["grid"], riser=v["riser"], mount=self._mount,
-                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(), joint=self.joint.currentData(),
+                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(),
                  gfSide=self.gf_side.currentData())
-        P["bed"] = {"x": v["bedx"], "y": v["bedy"]}
+        if self._mount == "gridfinity":
+            P["gfJoint"] = self.joint.currentData()
+        else:
+            P["joint"] = self.joint.currentData()
+        P["bed"] = {"x": v["bedx"], "y": v["bedy"], "edge": round(max(0.0, v["bedEdge"]), 2)}
         if before != json.dumps([P, b], sort_keys=True):
             doc.resnap()          # back onto the pegs or cells
+            doc.clear_manual_cuts()   # cuts placed by hand were for the old size: work them out again
         pid = self.d.get("profile")
         prof = next((p for p in all_profiles(self.settings) if p["id"] == pid), None)
         match = prof is not None and all(abs(float(prof[k]) - b[k]) < .01 for k in ("W", "D", "H", "r", "lid")) and \
@@ -490,8 +526,9 @@ class ExportDialog(QDialog):
         g.setColumnStretch(1, 1)
         v.addLayout(g)
         v.addWidget(_hint("Parts are exported as print-ready meshes in millimetres, each sitting flat on the bed."))
-        bed = doc.plate["bed"]
-        self.bed_note = _hint("Plate tiles and big holders are cut to fit your %s × %s print bed (set in Box settings), "
+        bed = M.usable_bed(doc.plate["bed"])
+        self.bed_note = _hint("Plate tiles and big holders are cut to fit the %s × %s printable area of your bed "
+                              "(set in Box settings), "
                               "and every part is measured against it once it's built. The whole insert as one file "
                               "is for checking the layout, not for printing in one go." % (
                                   M.to_units(doc.d, bed["x"]), M.with_unit(doc.d, bed["y"])))

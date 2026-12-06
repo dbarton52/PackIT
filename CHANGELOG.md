@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.0
+
+- **Base pieces screen.** When you export parts and the export includes a base, a **Base pieces** window shows the whole base of the container cut into the pieces it will print as. Each piece shows the size it prints at, joints included: green when it fits your printer, red when it doesn't. Click any line between cells (or peg squares) to add a cut right across the base, or click an orange cut to take it away. **Work the cuts out for me** goes back to PackIT's own cuts. Export waits until every piece fits. It's also under **Box > Base pieces…**.
+- PackIT's own cuts are evened out, so a base is split into pieces of about the same size, not full pieces with a thin strip at one end.
+- **Join a split Gridfinity base.** Gridfinity frames are too thin to dovetail, so **Tile joints** in Box settings now offers **Dovetails in a 2.4 mm floor under the grid** for Gridfinity bases. The base gets a thin solid floor, the pieces lock together with dovetails in it, and every bin sits 2.4 mm higher. **Plain butt joint** keeps the open frame, as before.
+
+## 2.2.1
+
+- **Unprintable edge.** Many printers can't print right up to the edge of the bed. Box settings (and a drawer's Printer section) now have **Unprintable edge** next to the bed size: the strip around the outside, on each side, that parts must stay off. A 256 × 256 mm bed that prints parts up to 245 mm has about 5.5 mm. Plate tiles, split holders, drawer trays and the export size check all use the printable area, and Box settings shows it ("Parts fit in 245 × 245 mm").
+
 ## 2.2.0
 
 - **Plate tiles always fit your printer.** The printer bed is now one setting for the whole project and is remembered between projects: set it in **Box settings** (or a drawer's **Printer** section) and every container uses it. Before, each container kept its own bed size and new drawers started at 256 × 256 mm, so a project could be split for the wrong printer. When you open a project, PackIT uses your saved printer bed; the first time, it picks the smallest bed in the project.

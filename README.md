@@ -81,6 +81,10 @@ The same saved tools work in a tool box insert. They're listed under **My tools:
 
 Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket.
 
+### Base pieces
+
+When you export parts, a **Base pieces** window shows the whole base cut into the pieces it prints as, each with its printed size: green fits your printer, red doesn't. Click a line between cells to add a cut across the base, or click a cut to take it away. **Work the cuts out for me** goes back to PackIT's own cuts. Set your printer in **Box settings**: **Bed width**, **Bed depth** and **Unprintable edge** (the strip round the outside your printer can't use; about 5.5 mm on a 256 mm bed that prints up to 245 mm). For a Gridfinity base, **Tile joints > Dovetails in a 2.4 mm floor under the grid** locks the pieces together.
+
 ### Design a Gridfinity bin
 
 Under **Gridfinity bins** in the holder list, click **Design a Gridfinity bin…**. The right-hand panel turns into a designer with a preview from above and cut through from the front. Set:

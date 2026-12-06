@@ -19,6 +19,7 @@ from . import subdiv as SD
 from . import meshio
 from . import toolshape as TS
 from . import tooltray as TT
+from ..model import usable_bed
 
 CIRCLE_SEGS = 48
 _text_lock = threading.Lock()
@@ -179,7 +180,7 @@ def _cfg_for(doc, b):
         "label_style": b["labelStyle"],
         "removable": {"axis": b["divAxis"], "pitch": float(b["pitch"])},
         "gf_baseplate_magnets": bool(doc.d.get("gfPlateMagnets")),
-        "bed_x": doc.d["bed"]["x"], "bed_y": doc.d["bed"]["y"],
+        "bed_x": usable_bed(doc.d["bed"])["x"], "bed_y": usable_bed(doc.d["bed"])["y"],
     }
     return BC.normalized(c)
 
@@ -491,7 +492,7 @@ def parts_for(doc, include=None):
     for li, lv in enumerate(doc.d["levels"]):
         z0 = doc.level_z(li)
         if li > 0 and lv["mode"] == "tray" and inc["trays"]:
-            for k, tile in enumerate(tray_ops(doc.plate_rect(li), doc.d["trayT"], doc.d["bed"])):
+            for k, tile in enumerate(tray_ops(doc.plate_rect(li), doc.d["trayT"], usable_bed(doc.d["bed"]))):
                 key = "tray|%.2f|%.2f|%.2f|%d" % (tile["w"], tile["d"], doc.d["trayT"], len(tile["ops"]))
                 add(key, "Tray %s %sx%s" % (lv["name"], M.fmt(tile["w"]), M.fmt(tile["d"])), "tray",
                     (lambda ops=tile["ops"]: run_ops(ops)), (tile["x"], tile["y"], z0 - doc.d["trayT"]), li)

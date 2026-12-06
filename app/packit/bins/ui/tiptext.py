@@ -97,6 +97,8 @@ TABLE = {
     "Magnet pockets in the baseplates (adds 3 mm)":
         "Add pockets for 6 × 2 mm magnets under every Gridfinity cell. The baseplate gets 3 mm taller.",
     "Bed size": "Your printer's bed width and depth. Big baseplates and trays are split into tiles that fit.",
+    "Unprintable edge": "How much of the bed's outside edge the printer can't print on, each side. "
+                        "A 256 mm bed that prints parts up to 245 mm has about 5.5 mm.",
 
     # ------------------------------------------------------------ inspector: a bin
     "Size|Width": "Width, left to right. Gridfinity bins count in 42 mm units." + _LEN,

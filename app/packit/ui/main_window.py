@@ -114,6 +114,8 @@ class MainWindow(QMainWindow):
         A("zoomout", "Zoom &out", "Ctrl+-")
         A("zoomfit", "&Fit box to window", "Ctrl+0")
         A("box", "&Box settings…", None, "box", "Box size, base plate, pegs and printer")
+        A("pieces", "Base &pieces…", None, None,
+          "See how the base is cut into pieces that fit your printer, and move the cuts")
         A("foot", "Edit &footprint", "F", "foot", "Reshape the box floor for boxes that aren't rectangles (F)")
         A("reset", "&Clear this organiser…")
         A("arrange", "Arrange &holders tightly", "Ctrl+Shift+A", None,
@@ -168,7 +170,7 @@ class MainWindow(QMainWindow):
         sw.setChecked(self.settings.value("app/softwareGL", "false") == "true")
         sw.toggled.connect(self._software_gl)
         bx = mb.addMenu("&Box")
-        for k in ("box", "foot", None, "addtray", "deltray", None, "arrange", "keepstl", None,
+        for k in ("box", "foot", "pieces", None, "addtray", "deltray", None, "arrange", "keepstl", None,
                   "addbox", "dupbox", "renamebox", "delbox", None, "reset"):
             bx.addSeparator() if k is None else bx.addAction(a[k])
         h = mb.addMenu("&Help")
@@ -463,7 +465,9 @@ class MainWindow(QMainWindow):
             # no printer saved yet: if the containers disagree, the smallest bed is the safe one for all of them
             beds = [(self._entry_doc(b).d["bed"] if b["kind"] == "bins" else self._entry_doc(b).plate["bed"])
                     for b in self.boxes]
-            bed = {"x": min(b["x"] for b in beds), "y": min(b["y"] for b in beds)}
+            u = [M.usable_bed(b) for b in beds]
+            k = min(range(len(beds)), key=lambda i: u[i]["x"] * u[i]["y"])
+            bed = dict(beds[k])
         changed = self.set_printer_bed(bed, quiet=True) if (bed and not switching) else 0
         self.sel = None
         self.foot = False
@@ -671,20 +675,21 @@ class MainWindow(QMainWindow):
         """The printer bed saved in the app's settings: {"x","y"} in mm, or None before one was ever set."""
         try:
             b = json.loads(self.settings.value("printer/bed", "") or "null")
-            return {"x": float(b["x"]), "y": float(b["y"])} if b else None
+            return {"x": float(b["x"]), "y": float(b["y"]), "edge": float(b.get("edge") or 0.0)} if b else None
         except (ValueError, TypeError, KeyError):
             return None
 
     def set_printer_bed(self, bed, quiet=False):
         """Use this bed for every container in the project (tool box inserts and drawers of bins alike), and
         remember it for new containers and projects. Returns how many containers changed."""
-        bed = {"x": round(float(bed["x"]), 2), "y": round(float(bed["y"]), 2)}
+        bed = {"x": round(float(bed["x"]), 2), "y": round(float(bed["y"]), 2),
+               "edge": round(float(bed.get("edge") or 0.0), 2)}
         self.settings.setValue("printer/bed", json.dumps(bed))
         n = 0
         for b in getattr(self, "boxes", []):
             d = self._entry_doc(b)
             cur = d.d["bed"] if b["kind"] == "bins" else d.plate["bed"]
-            if abs(cur["x"] - bed["x"]) > .01 or abs(cur["y"] - bed["y"]) > .01:
+            if any(abs(float(cur.get(k) or 0.0) - bed[k]) > .01 for k in ("x", "y", "edge")):
                 if b["kind"] == "bins":
                     d.d["bed"] = dict(bed)
                 else:
@@ -1469,6 +1474,9 @@ class MainWindow(QMainWindow):
             self.plate.fit()
         elif name == "foot":
             self.set_foot(not self.foot)
+        elif name == "pieces":
+            if self._check_pieces(doc, exporting=False):
+                self.refresh(panels_now=True)
         elif name == "box":
             dlg = BoxDialog(self, doc, self.settings)
             if dlg.exec():
@@ -1546,11 +1554,25 @@ class MainWindow(QMainWindow):
         if not dlg.exec():
             return
         opts = dlg.result()
+        if opts["scope"] == "unique" and not self._check_pieces(doc, opts.get("surfaces")):
+            return self.say("Export cancelled.")
         if opts.get("all"):
             return self.export_all(opts)
         self._run_export(opts, lambda cb: X.export(doc, self.cache, opts["scope"], opts["formats"], opts["folder"],
                                                    surfaces=opts["surfaces"], sel=self.sel, csv_list=opts["csv"],
                                                    progress=cb, sheet=opts.get("sheet", False)))
+
+    def _check_pieces(self, doc, surfaces=None, exporting=True):
+        """Show the base pieces before export. False if the person cancels."""
+        from .basesplit import BaseSplitDialog, plated_surfaces
+        if not plated_surfaces(doc, surfaces):
+            return True
+        dlg = BaseSplitDialog(self, doc, surfaces, exporting=exporting)
+        if not dlg.exec():
+            return False
+        if dlg.result_cuts != {s: doc.manual_cuts(s) for s in dlg.result_cuts}:
+            self.mutate(lambda: dlg.apply_to(doc))
+        return True
 
     def export_all(self, opts):
         """Every container of the project, from either kind's export dialog (opts has "surfaces" from an insert's

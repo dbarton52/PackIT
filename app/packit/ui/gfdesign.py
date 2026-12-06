@@ -69,8 +69,11 @@ def gf_sections(doc, h, apply):
 
     # ---- size and height
     sec = Section("Size and height", "gf-size")
+    placed = h.get("id") is not None and doc.find(h["id"]) is not None and doc.stretchable(h)
     if p.get("fit"):
-        sec.note("Sized to fit the free space it was dropped on. Drag the sized-to-fit bin again to change it.")
+        sec.note("Sized to fit: %s × %s, following the cells under it." % (M.with_unit(d, p["w"]), M.with_unit(d, p["d"]))
+                 if placed else
+                 "Sized to fit the free space it was dropped on. Drag the sized-to-fit bin again to change it.")
     else:
         gx, gy = cells(p)
         for label, key, val, tip in (("Width", "w", gx, "How many 42 mm Gridfinity cells wide, left to right"),
@@ -79,6 +82,9 @@ def gf_sections(doc, h, apply):
             e.setToolTip(tip)
             num(e, lambda x, v, key=key: x["p"].update({key: M.gf_size(max(1, min(12, int(v or 1))))}), True)
             sec.add(label, e)
+    if placed:
+        sec.note("To cover the smaller cells along the box walls, or an odd corner, drag the bars in the middle of the "
+                 "bin's walls on the plan. Each wall snaps to the next cell line.")
     e = LenEdit(doc, p.get("hu", 3), unit="× 7 mm", integer=True)
     e.setToolTip("Gridfinity height units, 7 mm each: 3 for a short bin, 6 for a tall one")
 

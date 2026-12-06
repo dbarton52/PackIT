@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0
+
+- **Stretch a Gridfinity bin over the odd cells.** Select a Gridfinity bin in the box and drag the white bar in the middle of any wall. The wall snaps to the next cell line, so a bin can reach over the smaller cells along the box walls and into a trimmed corner. Where a corner cell is cut short by a rounded or sloped wall, the bin is cut to match: its feet, walls, compartments, label tab and scoop all follow the cells underneath. Each stretch is one undo step, and a wall that would run into another bin or off the plate springs back.
+
 ## 2.1.0
 
 - **Design a Gridfinity bin.** A new button under Gridfinity bins in the holder list opens a designer on the right with a live preview. Set the size in cells, the height in 7 mm units and the stacking lip, the outer wall thickness, the compartments (columns and rows), the divider thickness, height and shape (straight, a finger notch in the middle, or sloped down to the front), a label tab at the back with its depth, and a scoop at the front with its radius. **Add to box** drops it in the first free spot; **Save to my holders** keeps it to drag in again.

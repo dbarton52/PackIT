@@ -157,6 +157,21 @@ def gf_lip_cut(uw, ud, H):
     return _hull_levels(0, 0, uw, ud, lv)
 
 
+def gf_lip_cut_cs(cs, H, steps=3):
+    """The stacking lip's inside for a bin outline that isn't a plain rectangle, in thin stepped slices."""
+    L = M.GF_LIP
+    lv = ((H - L - 0.01, 2.6), (H - 2.5, 0.7), (H - 0.7, 0.7), (H + 0.01, 0.0), (H + 1, 0.0))
+    parts = []
+    for (z0, i0), (z1, i1) in zip(lv, lv[1:]):
+        for k in range(steps):
+            za = z0 + (z1 - z0) * k / steps
+            zb = z0 + (z1 - z0) * (k + 1) / steps
+            ins = i0 + (i1 - i0) * (k + 0.5) / steps
+            c = cs.offset(-ins, m3d.JoinType.Round) if ins > 0.01 else cs
+            parts.append(prism(c, za, zb + 0.01))
+    return union(parts)
+
+
 def text_polygons(text, size, font="Arial"):
     """Glyph outlines from Qt's font engine (mm, y up, origin at the text's bottom-left).
     Returns (polys, width, height) or None when there's no font engine to ask."""
@@ -304,6 +319,12 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
     adj = float(doc.plate.get("fitAdjust", 0.0) or 0.0) / 2      # hole size adjust is on the diameter
     bottoms = []                 # (cut, z of its floor) for the hollowing below
     body_cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, GF_BIN_R if geo == "gfbin" or doc.gf_on() else 2.0, 6))
+    foot = doc.gf_footprint(h) if geo == "gfbin" else None
+    foot_cs = None
+    if foot:
+        # a Gridfinity bin stretched over cells that aren't a plain rectangle: follow the cells
+        foot_cs = m3d.CrossSection([[(float(a), float(b)) for a, b in poly] for poly in foot], m3d.FillRule.NonZero)
+        body_cs = foot_cs
     if geo == "tubes":
         base_h = min(H, max(fl, 2.0))
         body = prism(body_cs, 0, base_h)
@@ -342,13 +363,20 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
                 bottoms.append((c, z0))
         if geo in ("cup", "gfbin"):
             cuts += divider_cuts(p, g, uw, ud, ox, oy, H, fl)
+        if foot_cs is not None and cuts:
+            wall, _ = M.bin_walls(p)
+            inner = prism(foot_cs.offset(-wall, m3d.JoinType.Miter), -1, H + 2)
+            cuts = [union(cuts) ^ inner] if inner is not None else []
         if geo == "gfbin" and p.get("lip", True) and H > M.GF_LIP + fl + 1:
-            cuts.append(gf_lip_cut(uw, ud, H))
+            cuts.append(gf_lip_cut(uw, ud, H) if foot_cs is None else gf_lip_cut_cs(foot_cs, H))
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
         if geo in ("cup", "gfbin") and (p.get("tab") or p.get("scoop")):
-            solid = union([solid] + bin_extras(p, g, ox, oy, H, fl, geo))
+            ex = bin_extras(p, g, ox, oy, H, fl, geo)
+            if foot_cs is not None and ex:
+                ex = [union(ex) ^ prism(foot_cs, -0.01, H + 0.01)]
+            solid = union([solid] + ex)
     tcs = text_cs(doc, h)
     style = doc.plate.get("labelStyle", "engraved")
     if tcs is not None:

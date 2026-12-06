@@ -91,6 +91,8 @@ Under **Gridfinity bins** in the holder list, click **Design a Gridfinity bin…
 
 Click **Add to box** to drop it into the first free spot, or **Save to my holders** to keep the design. Select any Gridfinity bin in the box to change the same settings later.
 
+To cover the smaller cells along the box walls, or an odd corner, select a bin in the box and drag the white bar in the middle of a wall. The wall snaps to the next cell line. When a corner cell is trimmed by a rounded wall, the bin is cut to match, and its feet, walls and compartments follow the cells under it.
+
 ### Deep tubs and lift-out trays
 
 Plastic tubs are often wider at the rim than at the floor. In **Box settings**, set **Width at the rim** and **Depth at the rim** as well as the floor size. Holders stay straight, but each lift-out tray is made bigger to follow the walls at its height.

@@ -1232,6 +1232,85 @@ class Doc:
             return {"w": d, "d": w, "uw": w, "ud": d, "ox": ox, "oy": oy, "g": g}
         return {"w": w, "d": d, "uw": w, "ud": d, "ox": ox, "oy": oy, "g": g}
 
+    # -- Gridfinity bins stretched over partial and trimmed cells
+    def stretchable(self, h):
+        """A Gridfinity bin whose edges can be dragged onto any cell line, partial cells included."""
+        return h.get("geo") == "gfbin" and self.gf_on()
+
+    def gf_footprint(self, h, x=None, y=None):
+        """Outline of a sized-to-fit Gridfinity bin in its own frame (y down), as polygons, when the cells under
+        it don't make a plain rectangle (a trimmed corner cell, say). None when it's a plain rectangle."""
+        if not self.stretchable(h) or not h["p"].get("fit") or h.get("rot", 0) % 180:
+            return None
+        x = h["x"] if x is None else x
+        y = h["y"] if y is None else y
+        w, d = float(h["p"]["w"]), float(h["p"]["d"])
+        key = json.dumps([round(x, 2), round(y, 2), round(w, 2), round(d, 2), self.box, self.plate["clr"],
+                          self.plate.get("gfSide"), self.surface, self.inset()], sort_keys=True)
+        cache = self.__dict__.setdefault("_foot_cache", {})
+        if key in cache:
+            return cache[key]
+        cells = self.gf_cover((x, y, w, d))
+        q = GF_GAP / 2
+        area = sum(c["w"] * c["d"] for c in cells)
+        if cells and abs(area - (w + 2 * q) * (d + 2 * q)) < 1.0:
+            out = None                       # the cells fill the rectangle: nothing to cut away
+        else:
+            import manifold3d as m3d
+            cs = m3d.CrossSection()
+            for c in cells:
+                cs = cs + m3d.CrossSection.square((c["w"] + 0.02, c["d"] + 0.02)).translate(
+                    (c["x"] - x - 0.01, c["y"] - y - 0.01))
+            cs = cs.offset(-q - 0.01, m3d.JoinType.Miter).offset(-GF_R, m3d.JoinType.Round, circular_segments=24) \
+                .offset(GF_R, m3d.JoinType.Round, circular_segments=24)
+            out = [[(round(px, 3), round(py, 3)) for px, py in poly] for poly in cs.to_polygons()] or None
+        if len(cache) > 200:
+            cache.clear()
+        cache[key] = out
+        return out
+
+    def gf_stretch(self, h, side, at):
+        """Where a bin's edge lands when dragged to `at` (mm along the plate): the side ("L", "R", "T" or "B")
+        snaps to the nearest cell line, keeping at least one cell. Returns the new rect (x, y, w, d)."""
+        x, y, w, d = self.rect(h)
+        q = GF_GAP / 2
+        xs, ys = self.gf_lines()
+        if side in ("L", "R"):
+            lo, hi = x - q, x + w + q
+            lines = xs
+        else:
+            lo, hi = y - q, y + d + q
+            lines = ys
+        if side in ("L", "T"):
+            opts = [v for v in lines if v < hi - GF_MIN + 0.01] or [lo]
+            lo = min(opts, key=lambda v: abs(v - at))
+        else:
+            opts = [v for v in lines if v > lo + GF_MIN - 0.01] or [hi]
+            hi = min(opts, key=lambda v: abs(v - at))
+        a, b = round(lo + q, 2), round(hi - lo - 2 * q, 2)
+        return (a, y, b, d) if side in ("L", "R") else (x, a, w, b)
+
+    def set_bin_rect(self, h, r):
+        """Size a Gridfinity bin to rect r. Whole 42 mm spans stay a plain bin; anything else becomes a
+        sized-to-fit bin that follows its cells, partial and trimmed ones included."""
+        x, y, w, d = r
+        p = h["p"]
+        if h.get("rot", 0) % 180:
+            h["rot"] = 0
+            p["divX"], p["divY"] = p.get("divY", 1), p.get("divX", 1)
+        whole = all(abs((v + GF_GAP) / GF - round((v + GF_GAP) / GF)) < 0.005 for v in (w, d))
+        h["x"], h["y"] = round(x, 2), round(y, 2)
+        p["w"], p["d"] = round(w, 2), round(d, 2)
+        if whole and not self.gf_footprint(dict(h, p=dict(p, fit=True))):
+            p.pop("fit", None)
+        else:
+            p["fit"] = True
+
+    def gf_lines(self):
+        """The cell lines a stretched bin's edges snap to: (xs, ys)."""
+        pw, pd = self.plate_size()
+        return self.gf_axis(pw), self.gf_axis(pd)
+
     def rect(self, h, x=None, y=None):
         dm = self.dims(h)
         return (h["x"] if x is None else x, h["y"] if y is None else y, dm["w"], dm["d"])
@@ -1282,15 +1361,26 @@ class Doc:
 
     def fits_at(self, r, ignore=None, surface=None):
         with self.on(surface):
+            me = next((o for o in self.holders() if o["id"] == ignore), None)
             if not self.inside(r):
-                return False
+                # a stretched Gridfinity bin follows its cells, so a trimmed corner cell doesn't stop it
+                if not (me is not None and self.stretchable(me) and me["p"].get("fit") and self._gf_ok(r)):
+                    return False
             if any(self.overlap(r, k) for k in self.keepouts()):
                 return False
-            me = next((o for o in self.holders() if o["id"] == ignore), None)
             if me is not None and not self.blocks(me):
                 return True
             return not any(o["id"] != ignore and self.blocks(o) and self.overlap(r, self.rect(o))
                            for o in self.holders())
+
+    def _gf_ok(self, r):
+        """A rectangle on the plate whose cells cover most of it (a stretched bin there is cut to its cells)."""
+        x, y, w, d = r
+        pw, pd = self.plate_size()
+        if x < -0.05 or y < -0.05 or x + w > pw + 0.05 or y + d > pd + 0.05:
+            return False
+        cells = self.gf_cover(r)
+        return bool(cells) and sum(c["w"] * c["d"] for c in cells) > 0.6 * w * d
 
     def blocks(self, h):
         """False for a floor bump low enough to hide in a recess under the plate: holders can sit over it."""

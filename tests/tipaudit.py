@@ -99,6 +99,20 @@ def states(app, tmp=None):
         app.processEvents()
         out += missing(d, "export")
         d.close()
+    from packit.ui.basesplit import BaseSplitDialog
+    for mount in ("grid", "gridfinity"):
+        w.doc.plate["mount"] = mount
+        d = BaseSplitDialog(w, w.doc)
+        d.show()
+        app.processEvents()
+        out += missing(d, "pieces/" + mount)
+        d.close()
+        d = D.BoxDialog(w, w.doc, QSettings("PackITAudit", "x"))
+        d.show()
+        app.processEvents()
+        out += missing(d, "box/" + mount)
+        d.close()
+    w.doc.plate["mount"] = "grid"
     from packit.ui.trace_dialog import TraceDialog
     d = TraceDialog(w, w.doc)
     d.show()

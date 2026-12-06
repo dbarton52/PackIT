@@ -212,7 +212,9 @@ class BoxDialog(QDialog):
         self.joint = QComboBox()
         self.joint.addItem("Dovetail", "dovetail")
         self.joint.addItem("Plain butt joint", "none")
-        self.joint.setCurrentIndex(0 if P["joint"] == "dovetail" else 1)
+        self.P0 = copy.deepcopy(P)
+        self.joint.setCurrentIndex(0 if (P.get("gfJoint", "none") if P["mount"] == "gridfinity"
+                                         else P["joint"]) == "dovetail" else 1)
         g.addWidget(self.joint, 2, 1, 1, 3)
         v.addLayout(g)
         v.addWidget(self.split)
@@ -321,8 +323,19 @@ class BoxDialog(QDialog):
         self.round.setEnabled(m == "grid")
         self.gf_side.setVisible(gf)
         self.gf_side_label.setVisible(gf)
-        self.joint.setEnabled(not gf)
-        self.joint.setToolTip("Gridfinity plates are cut between cells and simply butt together" if gf else "")
+        # Gridfinity frames are too thin to dovetail, so their joints go in a thin solid floor under the grid
+        self.joint.blockSignals(True)
+        self.joint.setItemText(0, ("Dovetails in a %s floor under the grid" % M.with_unit(self.d, M.GF_FLOOR))
+                               if gf else "Dovetail")
+        self.joint.setItemText(1, "Plain butt joint (the bins hold the pieces in line)" if gf else "Plain butt joint")
+        want = self.P0.get("gfJoint", "none") if gf else self.P0.get("joint", "dovetail")
+        if getattr(self, "_was", None) is not None and (self._was == "gridfinity") != gf:
+            self.joint.setCurrentIndex(0 if want == "dovetail" else 1)
+        self.joint.blockSignals(False)
+        self.joint.setToolTip(("Lock the pieces of a split Gridfinity base together with dovetails in a %s solid "
+                               "floor. Everything in the box sits that much higher." % M.with_unit(self.d, M.GF_FLOOR))
+                              if gf else "How plate tiles join: dovetails lock them together, or butt joints sit "
+                                         "side by side")
         if gf and getattr(self, "_was", None) not in (None, "gridfinity"):
             self.clips.setChecked(False)      # bins sit in their own pockets; clips just get in the way
         self._was = m
@@ -406,11 +419,16 @@ class BoxDialog(QDialog):
             t.pop("spots", None)          # legs find new spots on the changed box
         doc._leg_cache.clear()
         P.update(t=v["t"], clr=v["clr"], grid=v["grid"], riser=v["riser"], mount=self._mount,
-                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(), joint=self.joint.currentData(),
+                 roundGrid=self.round.isChecked(), clips=self.clips.isChecked(),
                  gfSide=self.gf_side.currentData())
+        if self._mount == "gridfinity":
+            P["gfJoint"] = self.joint.currentData()
+        else:
+            P["joint"] = self.joint.currentData()
         P["bed"] = {"x": v["bedx"], "y": v["bedy"], "edge": round(max(0.0, v["bedEdge"]), 2)}
         if before != json.dumps([P, b], sort_keys=True):
             doc.resnap()          # back onto the pegs or cells
+            doc.clear_manual_cuts()   # cuts placed by hand were for the old size: work them out again
         pid = self.d.get("profile")
         prof = next((p for p in all_profiles(self.settings) if p["id"] == pid), None)
         match = prof is not None and all(abs(float(prof[k]) - b[k]) < .01 for k in ("W", "D", "H", "r", "lid")) and \

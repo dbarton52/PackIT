@@ -119,3 +119,94 @@ def test_too_big_uses_the_printable_area():
     built = [({"name": "Plate tile 1", "kind": "plate"}, (v, np.zeros((0, 3), np.uint32)))]
     assert not X.too_big({"x": 256, "y": 256}, built)
     assert X.too_big({"x": 256, "y": 256, "edge": 5.5}, built)
+
+
+def _gf500(**plate):
+    doc = _doc(500, 320, "gridfinity", (256, 256))
+    doc.plate["bed"]["edge"] = 5.5
+    doc.plate.update(plate)
+    doc.resnap()
+    return doc
+
+
+def test_automatic_cuts_are_evened_out():
+    doc = _gf500()
+    xs, ys = doc.tile_seams()
+    widths = [b - a for a, b in zip(xs, xs[1:])]
+    assert len(widths) == 3 and max(widths) - min(widths) <= 42.1     # no thin strip at one end
+    assert all(p["ok"] for p in doc.pieces())
+
+
+def test_cuts_placed_by_hand_are_used_and_checked():
+    from packit import solids as S
+    doc = _gf500()
+    doc.set_manual_cuts([252.0], [])
+    pcs = doc.pieces()
+    assert len(pcs) == 2 and not all(p["ok"] for p in pcs)           # 252 + 246 wide: too big for 241
+    doc.set_manual_cuts([168.0, 336.0], [168.0])
+    assert len(doc.pieces()) == 6 and all(p["ok"] for p in doc.pieces())
+    tiles = S.tile_solids(doc, "floor")
+    assert len(tiles) == 6
+    b = tiles[0][1].bounding_box()
+    assert abs(b[3] - 168.0) < 0.6 and abs(b[4] - 168.0) < 0.6
+    doc.clear_manual_cuts()
+    assert doc.manual_cuts() is None
+
+
+def test_gridfinity_pieces_dovetail_in_a_floor():
+    from packit import model as M, solids as S
+    doc = _gf500(gfJoint="dovetail", partIds=False)
+    assert doc.joined() and doc.gf_floor() == M.GF_FLOOR and doc.base_z() == M.GF_FLOOR
+    tiles = S.tile_solids(doc, "floor")
+    whole = S.plate_solid(doc, "floor")
+    assert abs(sum(t[1].volume() for t in tiles) - whole.volume()) < 0.01 * whole.volume()
+    a, b = tiles[0][1], tiles[1][1]
+    assert abs((a ^ b).volume()) < 0.01                                 # pieces don't overlap
+    bb = a.bounding_box()
+    assert abs(bb[5] - (M.GF_FLOOR + M.GF_PLATE_H)) < 0.05
+    for p in doc.pieces():
+        assert p["ok"]
+    for _, sol, _ in tiles:
+        bb = sol.bounding_box()
+        assert bb[3] - bb[0] <= 241.01 and bb[4] - bb[1] <= 241.01
+    # bins stand on the floor
+    hs = [p for p in S.parts_for(doc) if p["kind"] == "holder"]
+    assert hs and all(abs(p["instances"][0][2] - M.GF_FLOOR) < 0.01 for p in hs)
+
+
+def test_base_pieces_dialog_sets_cuts_and_blocks_too_big():
+    from packit.ui.basesplit import BaseSplitDialog
+    doc = _gf500()
+    d = BaseSplitDialog(None, doc, ["floor"])
+    assert d.ok.isEnabled()
+    xs, _ = d.work.tile_seams()
+    for v in xs[1:-1]:
+        d.view.toggle("x", v)                                           # take every cut across away
+    assert not d.ok.isEnabled() and "too big" in d.summary.text()
+    d.view.toggle("x", 168.0)
+    d.view.toggle("x", 336.0)
+    assert d.ok.isEnabled()
+    d._accept()
+    d.apply_to(doc)
+    assert doc.manual_cuts("floor")["xs"] == [168.0, 336.0]
+    d.close()
+
+
+def test_export_shows_the_base_pieces_first(monkeypatch, tmp_path):
+    from packit import model as M
+    from packit.ui import basesplit as B
+    from packit.ui.dialogs import ExportDialog
+    from packit.ui.main_window import MainWindow
+    w = MainWindow(None)
+    w.doc = _gf500()
+    w._after_load(False)
+    seen = []
+    monkeypatch.setattr(ExportDialog, "exec", lambda self: True)
+    monkeypatch.setattr(ExportDialog, "result", lambda self: {"scope": "unique", "formats": ["stl"], "surfaces": ["floor"],
+                                                             "folder": str(tmp_path), "csv": False, "sheet": False,
+                                                             "all": False})
+    monkeypatch.setattr(B.BaseSplitDialog, "exec", lambda self: seen.append(self) or False)
+    w._export()
+    assert seen and not list(tmp_path.iterdir())                        # cancelled there: nothing written
+    w.dirty = False
+    w.close()

@@ -37,6 +37,7 @@ GF = 42.0             # cell pitch
 GF_GAP = 0.5          # a bin is cells * 42 - 0.5
 GF_BASE = 4.75        # height of a bin's feet
 GF_PLATE_H = 4.65     # baseplate height
+GF_FLOOR = 2.4        # solid floor under a Gridfinity grid whose pieces are dovetailed together
 GF_UNIT = 7.0         # height unit
 GF_LIP = 4.4          # stacking lip on top of a bin
 GF_MIN = 15.0         # smallest partial cell worth making
@@ -994,16 +995,29 @@ class Doc:
         out += [tuple(k["r"]) for k in self.d.get("keepclear", {}).get(s, [])]
         return out
 
+    def gf_floor(self, surface=None):
+        """Thickness of the solid floor under a Gridfinity grid: there when its pieces are dovetailed together."""
+        s = surface or self.surface
+        if not self.gf_on() or self.is_tray(s) or self.plate.get("gfJoint", "none") != "dovetail":
+            return 0.0
+        return GF_FLOOR
+
+    def joined(self):
+        """True when plate tiles lock together with dovetails (peg plates, or Gridfinity with a floor)."""
+        if self.gf_on():
+            return self.plate.get("gfJoint", "none") == "dovetail"
+        return self.plate.get("joint") == "dovetail"
+
     def base_z(self, surface=None):
         """Height above the box floor where a holder's underside sits on this surface."""
         s = surface or self.surface
         P = self.plate
         if s == "lid":
-            return 0.0 if self.gf_on() or P["mount"] == "loose" else P["t"]
+            return self.gf_floor(s) if self.gf_on() else (0.0 if P["mount"] == "loose" else P["t"])
         if self.is_tray(s):
             return self.surface_z(s) + P["t"]
         if self.gf_on():
-            return 0.0
+            return self.gf_floor(s)
         riser = P["riser"] if P["mount"] != "loose" else 0.0
         return riser + (0.0 if P["mount"] == "loose" else P["t"])
 
@@ -1406,7 +1420,7 @@ class Doc:
         P = self.plate
         tray = self.is_tray(s)
         riser = 0.0 if s == "lid" or self.gf_on() or tray or P["mount"] == "loose" else P["riser"]
-        plate = 0.0 if P["mount"] == "loose" else (GF_BASE if self.gf_on() else P["t"])
+        plate = 0.0 if P["mount"] == "loose" else (GF_BASE + self.gf_floor(s) if self.gf_on() else P["t"])
         if tray:
             plate += P["t"]           # a tray has its own solid floor under the pegs or cells
         return {"riser": riser, "plate": plate, "h": h["h"], "up": h["up"], "total": riser + plate + h["h"] + h["up"]}
@@ -1554,20 +1568,100 @@ class Doc:
 
     @staticmethod
     def _seams(lines, L, maxw):
+        inner = [v for v in lines if 0.01 < v < L - 0.01]
         out, prev = [0.0], 0.0
-        for b in [v for v in lines if 0.01 < v < L - 0.01] + [L]:
+        for b in inner + [L]:
             if b - out[-1] > maxw and prev > out[-1]:
                 out.append(prev)
             prev = b
-        return out + [L]
+        out.append(L)
+        # as many pieces as that, but evened out, so there's no thin strip left at one end
+        n = len(out) - 1
+        if n > 1:
+            even, ok = [0.0], True
+            for k in range(1, n):
+                c = min((v for v in inner if v > even[-1] + 0.01), key=lambda v: abs(v - L * k / n), default=None)
+                if c is None:
+                    ok = False
+                    break
+                even.append(c)
+            even.append(L)
+            if ok and all(0.01 < b - a <= maxw + 1e-6 for a, b in zip(even, even[1:])):
+                return even
+        return out
 
     def tile_seams(self):
         """Where the plate is cut into print-bed-sized tiles: (x cuts, y cuts), each from 0 to the
-        plate size. Gridfinity plates are cut between cells."""
+        plate size. Cuts you placed yourself (Base pieces) win; otherwise they're worked out to fit the bed."""
+        man = self.manual_cuts()
+        if man is not None:
+            pw, pd = self.plate_size()
+            xs = sorted(v for v in man["xs"] if 0.5 < v < pw - 0.5)
+            ys = sorted(v for v in man["ys"] if 0.5 < v < pd - 0.5)
+            return [0.0] + xs + [pw], [0.0] + ys + [pd]
+        return self.auto_seams()
+
+    def manual_cuts(self, surface=None):
+        """The cuts placed by hand on this surface's base, {"xs","ys"}, or None to work them out."""
+        return (self.plate.get("cuts") or {}).get(surface or self.surface)
+
+    def set_manual_cuts(self, xs, ys, surface=None):
+        c = self.plate.setdefault("cuts", {})
+        c[surface or self.surface] = {"xs": sorted(round(v, 2) for v in xs), "ys": sorted(round(v, 2) for v in ys)}
+
+    def clear_manual_cuts(self, surface=None):
+        c = self.plate.get("cuts") or {}
+        if surface is None:
+            c.clear()
+        else:
+            c.pop(surface, None)
+
+    def cut_lines(self):
+        """Where a cut may go, across and down: between Gridfinity cells, between peg squares, or every 10 mm."""
+        pw, pd = self.plate_size()
+        if self.gf_on():
+            xs, ys = self.gf_axis(pw), self.gf_axis(pd)
+        elif self.grid_on():
+            g = self.plate["grid"]
+            ox, oy = self.grid_origin()
+            xs = [ox + k * g for k in range(int((pw - ox) / g) + 1)]
+            ys = [oy + k * g for k in range(int((pd - oy) / g) + 1)]
+        else:
+            xs = [k * 10.0 for k in range(int(pw / 10) + 1)]
+            ys = [k * 10.0 for k in range(int(pd / 10) + 1)]
+        return ([v for v in xs if 1.0 < v < pw - 1.0], [v for v in ys if 1.0 < v < pd - 1.0])
+
+    def pieces(self):
+        """Each base piece as it will print: [{"i","j","x","y","w","d" (plate area), "pw","pd" (printed size,
+        joints and a tray's rim included), "ok" (fits the printable area of the bed)}]."""
+        xs, ys = self.tile_seams()
+        extra = DOVE_DEPTH if self.joined() else 0.0
+        rim = TRAY_RIM if self.is_tray() else 0.0
+        bx, by = self.bed_room()
+        import manifold3d as m3d
+        pcs = m3d.CrossSection([self.plate_poly()])
+        out = []
+        for j in range(len(ys) - 1):
+            for i in range(len(xs) - 1):
+                x, y, w, d = xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]
+                # the part of the plate inside this piece (a shaped box can leave a piece smaller, or empty)
+                q = (pcs ^ m3d.CrossSection.square((w, d)).translate((x, y)))
+                if q.area() < 1.0:
+                    continue
+                bb = q.bounds()
+                ix, iy, iw, idd = bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]
+                pw_ = iw + (extra if i < len(xs) - 2 else 0.0) + (rim if i == 0 else 0) + (rim if i == len(xs) - 2 else 0)
+                pd_ = idd + (extra if j < len(ys) - 2 else 0.0) + (rim if j == 0 else 0) + (rim if j == len(ys) - 2 else 0)
+                out.append({"i": i, "j": j, "x": x, "y": y, "w": w, "d": d, "pw": round(pw_, 1), "pd": round(pd_, 1),
+                            "ok": pw_ <= bx + 0.05 and pd_ <= by + 0.05})
+        return out
+
+    def auto_seams(self):
+        """Cuts worked out to fit the printable area of the bed, as few pieces as it takes."""
         pw, pd = self.plate_size()
         bed = usable_bed(self.plate["bed"])
         k = BED_MARGIN + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
-        if self.plate.get("joint") == "dovetail" and not self.gf_on():
+        if self.joined():
             k += DOVE_DEPTH       # a tile's dovetail tabs reach into its neighbour, past the seam
         if self.gf_on():
             return (self._seams(self.gf_axis(pw), pw, bed["x"] - k), self._seams(self.gf_axis(pd), pd, bed["y"] - k))
@@ -1578,7 +1672,7 @@ class Doc:
     def largest_tile(self):
         """Width and depth of the biggest plate tile, dovetail tabs and a tray's rim included."""
         xs, ys = self.tile_seams()
-        extra = (DOVE_DEPTH if self.plate.get("joint") == "dovetail" and not self.gf_on() else 0.0)
+        extra = DOVE_DEPTH if self.joined() else 0.0
         rim = 2 * TRAY_RIM if self.is_tray() else 0.0
         w = max(b - a for a, b in zip(xs, xs[1:])) + (extra if len(xs) > 2 else 0.0)
         d = max(b - a for a, b in zip(ys, ys[1:])) + (extra if len(ys) > 2 else 0.0)

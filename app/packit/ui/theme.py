@@ -15,7 +15,7 @@ C = {
     "accent": "#245a80", "accentHi": "#1b4664", "accentWash": "#dbe7f0",
     "select": "#f2a516", "bad": "#df4549", "warnInk": "#7a5300", "warn": "#c4870e",
     "stage": "#d9dee1",
-    "wall": "#9aa3a9", "wall2": "#848e95", "floor": "#555e64", "plate": "#2d3337", "plateDot": "#454d52", "gfCell": "#3b4247", "gfPart": "#4a4436", "gfEdge": "#5c666c",
+    "wall": "#9aa3a9", "wall2": "#848e95", "floor": "#555e64", "plate": "#2d3337", "rim": "#6f7a80", "legTop": "#cfd6da", "legFoot": "#8c969c", "plateDot": "#454d52", "gfCell": "#3b4247", "gfPart": "#4a4436", "gfEdge": "#5c666c",
     "seam": "#c9d3d9", "cut": "#161a1d", "cavity": "#3a4247", "bodyEdge": "#7c868d", "clip": "#eef2f4",
 }
 CAT_COLORS = {

@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.0.0
+
+PackIT is now the full app: everything that was in BinMaker is part of it.
+
+- **Drawers of bins.** A project's containers can be tool box inserts or drawers of bins. A drawer of bins has BinMaker's bins, sub-bins, dividers, lids, magnets, scoops and labels, **Fill leftovers**, and **levels** stacked on top of each other. Its menus and toolbar take over while its tab is showing. Saving, opening and exporting cover both kinds, and PackIT opens BinMaker's `.binlayout` files.
+- **The bin editor.** Place built-in walls and removable dividers exactly, each with its own height, thickness and notch, and save the result as a custom bin size.
+- **The tool library.** Save a tool once, from a 3D scan, photos on the printed marker sheet, or a few measurements, and use it anywhere. Tools you saved in BinMaker are copied into PackIT's library the first time it opens.
+- **Pockets shaped to the tool's underside**, in tool trays in a drawer and now in tool box inserts too. Drag a saved tool into the box, or put several in one holder with **Arrange tools and pockets…**.
+- **Fusion 360 compatible bins.** Bins use the same shapes as the Drawer Bin Generator add-in, so bins from either one stack and fit together, and pocket outlines export as SVG.
+- Hover tips on every new control.
+
+## 1.2.0
+
+- **Graduated sizes.** Drill bit indexes, socket sets, hex key stands and wrench racks get one hole or slot per size, each engraved with its size. Pick a set (metric or inch drill bits, hex keys, 1/4 and 3/8 in drive sockets, combination wrenches) or type your own list, such as `10=17.8, 13=19`.
+- **Bigger than the print bed.** PackIT warns when a holder won't fit your bed, and splits it into pieces that clip together. The plan shows where the seams go.
+- **Lift-out trays for deep tubs.** Add trays above the floor, each standing on legs that keep clear of the holders below. Set the inside size at the rim as well as at the floor, and each tray is made bigger to match sloped tub walls at its height. Holders themselves stay straight. Trays have a rim and finger handles, and the 3D preview can show every layer stacked.
+- **Trace several tools from one photo.** Lay tools on a sheet of Letter, A4 or other paper and take one photo. PackIT finds the paper, corrects the angle and scale, and outlines each tool, including shiny and light-coloured ones. Make one tray with the tools where they lay, one packed in rows, or a holder for each tool. You can drag the paper's corners if it picks the wrong edges.
+- **Lay-flat holders** for shallow drawers: wrenches, screwdrivers, pliers and ratchets lying down, with a pocket depth per tool and finger notches.
+- **More holders:** tape measure, utility knife, chisels and files, spring clamps, speed square, torpedo level, socket rail, carpenter pencils, compact drill, and 12 V and 18/20 V battery sizes.
+- **Filament and time estimates** in the 3D preview, the print list and the layout sheet, using your infill and filament price.
+- **Hollow holders.** Tall holders can have a stepped cavity underneath that prints without supports and keeps a solid wall round every pocket.
+- **Fit test.** Export just the top 6 mm of each holder to check your tools fit before printing the whole thing, and set a hole size adjustment for your printer.
+- **Label styles:** engraved, raised, or a two-colour inlay written into the same 3MF.
+- **Several containers in one project.** Add a tab for each drawer, tub or case. Each keeps its own layout and undo history, and Export can write them all, each into its own folder, with one print list for the project. A file with one container is still a plain layout that older versions open.
+- **Arrange holders tightly** packs the holders on a layer from the back-left corner, biggest first.
+- **Gridfinity extras:** magnet and M3 screw holes under the feet, and a label tab and finger scoop for cups and Gridfinity bins.
+- **Part IDs.** Plate tiles and split pieces get a short ID engraved underneath (F1, F2 on the floor, L1 on the lid, T1-1 on tray 1, A1, A2 for pieces), shown on the plan and the layout sheet.
+- **Layout and inventory sheet.** Export can also write a PDF with a page per layer: a map of where every holder, tile and piece goes, a numbered table of names, labels and sizes, and a list of every part to print.
+- **Keep-clear areas and floor bumps.** Mark a space holders must keep off, or reserve the footprint of something you already have from its STL. Mark a bump or rib in the box floor, and holders above get a recess to clear it.
+- **Tip-over warning** for tall tools standing in shallow holes.
+- **Hover tips** on every control, in every window.
+
 ## 1.1.0
 
 - Gridfinity baseplates. Choose **Gridfinity** under Box settings, Base plate, and PackIT fills the box floor with standard 42 mm Gridfinity cells, so any Gridfinity bin drops in.

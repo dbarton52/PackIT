@@ -10,7 +10,7 @@ add one, Delete removes the selected corner, Shift keeps an edge square."""
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF, QTransform
+from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
 from .. import model as M
@@ -57,6 +57,15 @@ def paint_holder(p, h, dm, alpha=1.0):
     if h["geo"] == "gfbin":
         cav = fill.darker(135)        # open bins: keep them readable against the dark baseplate cells
     edge = _pen(C["bodyEdge"], 0.8)
+    if h["geo"] in ("keep", "bump"):
+        col = QColor(C["warn"] if h["geo"] == "bump" else "#9fb7c8")
+        hatch = QColor(col)
+        hatch.setAlphaF(0.55 * alpha)
+        p.setPen(_pen(col.name(), 1.4, Qt.DashLine))
+        p.setBrush(QBrush(hatch, Qt.BDiagPattern if h["geo"] == "keep" else Qt.CrossPattern))
+        p.drawRect(QRectF(0, 0, uw, ud))
+        p.restore()
+        return
     if h["geo"] == "tubes":
         c = QColor(C["cavity"])
         c.setAlphaF(0.55 * alpha)
@@ -112,6 +121,21 @@ def paint_holder(p, h, dm, alpha=1.0):
                 p.setBrush(c2)
             p.drawRoundedRect(QRectF(-q["w"] / 2, -q["h"] / 2, q["w"], q["h"]), rx, rx)
             p.restore()
+    if g.get("marks"):
+        # each size's engraved mark, drawn at a tenth of a millimetre so small text stays crisp
+        f = app_font(8)
+        f.setPixelSize(36)
+        f.setBold(True)
+        p.setFont(f)
+        ink = QColor(C["cut"])
+        ink.setAlphaF(alpha)
+        p.setPen(ink)
+        for mk in g["marks"]:
+            p.save()
+            p.translate(mk["x"], mk["y"])
+            p.scale(0.1, 0.1)
+            p.drawText(QRectF(-mk["w"] * 5, -40, mk["w"] * 10, 80), Qt.AlignCenter, mk["t"])
+            p.restore()
     p.restore()
 
 
@@ -149,7 +173,8 @@ class PlanView(QWidget):
         doc = self.doc
         b, c = doc.box, doc.plate["clr"]
         pad = 64
-        fit = min((self.width() - 2 * pad) / (b["W"] + 2 * WALL), (self.height() - 2 * pad) / (b["D"] + 2 * WALL))
+        bw, bd = doc.box_size()
+        fit = min((self.width() - 2 * pad) / (bw + 2 * WALL), (self.height() - 2 * pad) / (bd + 2 * WALL))
         s = max(0.05, fit) * self.zoom
         pw, pd = doc.plate_size()
         ox = (self.width() - pw * s) / 2 + self.pan.x()
@@ -178,7 +203,7 @@ class PlanView(QWidget):
 
     def box_points(self):
         """Box outline in plan (plate) coordinates."""
-        c = self.doc.plate["clr"]
+        c = self.doc.inset()
         return [(x - c, y - c) for x, y in self.doc.box_poly()]
 
     # ------------------------------------------------------------ painting
@@ -209,6 +234,22 @@ class PlanView(QWidget):
         p.drawPath(_path(bp))
         plate = doc.plate_poly()
         pw, pd = doc.plate_size()
+        tray = doc.tray()
+        if tray:
+            # the tray's rim, and the floor of the layer below for reference
+            p.setBrush(QColor(C["rim"]))
+            p.setPen(_pen(C["wall2"], 1))
+            p.drawPath(_path(doc.tray_outline()))
+            if tray.get("handles", True):
+                bx, by, bw_, bd_ = PL.bbox(doc.tray_outline())
+                p.setBrush(QColor(C["accent"]))
+                p.setPen(Qt.NoPen)
+                for xa in (bx, bx + bw_ - M.TRAY_RIM):
+                    p.drawRect(QRectF(xa, by + bd_ / 2 - 45, M.TRAY_RIM, 90))
+            p.setPen(Qt.NoPen)
+            if P["mount"] == "loose":
+                p.setBrush(QColor(C["plate"]))
+                p.drawPath(_path(plate))
         if P["mount"] != "loose":
             p.setBrush(QColor(C["plate"]))
             p.drawPath(_path(plate))
@@ -233,6 +274,37 @@ class PlanView(QWidget):
             for y in ys[1:-1]:
                 p.drawLine(QPointF(0, y), QPointF(pw, y))
             p.setClipping(False)
+        if tray:
+            low = doc.below()
+            lo, mo = doc.origin(low), doc.origin()
+            with doc.on(low):
+                lp = [(x + lo[0] - mo[0], y + lo[1] - mo[1]) for x, y in doc.plate_poly()]
+            p.setPen(_pen(C["seam"], 1, Qt.DotLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(_path(lp))
+            if tray.get("legs", True):
+                p.setPen(_pen("#9aa3a9", 1.2))
+                p.setBrush(QColor(C["legTop"]))
+                for sp in doc.leg_spots(doc.surface):
+                    p.drawEllipse(QPointF(sp["tx"], sp["ty"]), 3.0, 3.0)
+        # feet of the tray standing on this layer, and keep-clear areas
+        up = doc.above()
+        if up and doc.tray(up).get("legs", True):
+            for sp in doc.leg_spots(up):
+                x, y, w, d = sp["r"]
+                p.setPen(_pen("#b9c1c6", 1.2))
+                p.setBrush(QColor(C["legFoot"]))
+                p.drawRoundedRect(QRectF(x, y, w, d), 2, 2)
+                p.setPen(_pen("#2b3236", 1))
+                p.drawLine(QPointF(x + 3, y + 3), QPointF(x + w - 3, y + d - 3))
+                p.drawLine(QPointF(x + w - 3, y + 3), QPointF(x + 3, y + d - 3))
+        for k in doc.d.get("keepclear", {}).get(doc.surface, []):
+            x, y, w, d = k["r"]
+            p.setPen(_pen(C["warn"], 1.4, Qt.DashLine))
+            hatch = QColor(C["warn"])
+            hatch.setAlpha(60)
+            p.setBrush(QBrush(hatch, Qt.BDiagPattern))
+            p.drawRect(QRectF(x, y, w, d))
         p.restore()
         # tile numbers
         if P["mount"] != "loose" and doc.tile_count() > 1:
@@ -247,7 +319,8 @@ class PlanView(QWidget):
                     tx, ty = xs[i + 1] - 8 / s, ys[j + 1] - 8 / s
                     if PL.contains(plate, tx, ty):
                         q = self.to_screen(tx, ty)
-                        t = "Tile %d" % k
+                        t = ("Tile %d (%s)" % (k, doc.tile_id(doc.surface, k - 1))) if P.get("partIds", True) \
+                            else "Tile %d" % k
                         p.drawText(QPointF(q.x() - QFontMetricsF(self.font_small).horizontalAdvance(t), q.y()), t)
                     k += 1
         self._dims(p, s)
@@ -263,6 +336,18 @@ class PlanView(QWidget):
             p.translate(x, y)
             p.setOpacity(0.35 if (foot or h["id"] == moving) else 1.0)
             paint_holder(p, h, dm)
+            sp = doc.split_plan(h)
+            if sp is not None:
+                # seams where a holder too big for the print bed is cut into pieces
+                p.setPen(_pen(C["seam"] if sp["ok"] else C["bad"], 1.6, Qt.DashLine))
+                for sx in sp["xs"]:
+                    p.drawLine(QPointF(sx, -2), QPointF(sx, d + 2))
+                for sy in sp["ys"]:
+                    p.drawLine(QPointF(-2, sy), QPointF(w + 2, sy))
+                if not sp["ok"]:
+                    p.setPen(_pen(C["warn"], 2, Qt.DashLine))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(QRectF(0, 0, w, d), 4, 4)
             bad = not doc.fits(h)
             if bad:
                 p.setPen(_pen(C["bad"], 2))
@@ -279,7 +364,7 @@ class PlanView(QWidget):
             r = self.screen_rect(x, y, w, d)
             if not foot:
                 self._label(p, h, r)
-                if doc.height_over(h) > 0 and r.width() > 22:
+                if (doc.height_over(h) > 0 or not doc.bed_ok(h)) and r.width() > 22:
                     self._warn_icon.paint(p, int(r.right() - 19), int(r.top() + 3), 16, 16)
         # clips
         p.save()
@@ -299,7 +384,8 @@ class PlanView(QWidget):
         if not doc.holders() and not self.drag and not foot:
             p.setPen(QColor(C["matInk"]))
             p.setFont(app_font(10))
-            where = "The lid organiser is empty." if doc.surface == "lid" else "The box is empty."
+            where = ("The lid organiser is empty." if doc.surface == "lid" else
+                     "%s is empty." % doc.surface_name() if doc.is_tray() else "The box is empty.")
             p.drawText(self.screen_rect(0, 0, pw, pd), Qt.AlignCenter | Qt.TextWordWrap,
                        where + "\nDrag a holder here from the list on the left.")
         if self.drag and self.drag.get("ghost"):
@@ -357,7 +443,9 @@ class PlanView(QWidget):
         p.drawLine(QPointF(a, top - 4), QPointF(a, top + 4))
         p.drawLine(QPointF(z, top - 4), QPointF(z, top + 4))
         lid = doc.surface == "lid"
-        t = "%s inside%s%s" % (M.with_unit(doc.d, b["W"]), " the lid, seen from above" if lid else "",
+        bw_, bd_ = doc.box_size()
+        t = "%s inside%s%s" % (M.with_unit(doc.d, bw_), " the lid, seen from above" if lid else
+                                (" at %s up" % M.with_unit(doc.d, doc.surface_z())) if doc.is_tray() else "",
                                 " (widest)" if b.get("shape") else "")
         p.drawText(QPointF((a + z) / 2 - fm.horizontalAdvance(t) / 2, top - 6), t)
         a, z = self.to_screen(0, by0).y(), self.to_screen(0, by0 + bd).y()
@@ -365,7 +453,7 @@ class PlanView(QWidget):
         p.drawLine(QPointF(left - 4, a), QPointF(left + 4, a))
         p.drawLine(QPointF(left - 4, z), QPointF(left + 4, z))
         p.save()
-        t = M.with_unit(doc.d, b["D"])
+        t = M.with_unit(doc.d, bd_)
         p.translate(left - 6, (a + z) / 2)
         p.rotate(-90)
         p.drawText(QPointF(-fm.horizontalAdvance(t) / 2, 0), t)
@@ -677,7 +765,7 @@ class PlanView(QWidget):
                 doc.set_shape(pts)
                 doc.d["profile"] = "custom"
             self.host.mutate(apply)
-            bad = sum(1 for s in ("floor", "lid") for h in doc.holders(s) if not doc.fits(h, s))
+            bad = sum(1 for s in doc.surfaces() for h in doc.holders(s) if not doc.fits(h, s))
             if bad:
                 self.status.emit("%d holder%s no longer fit the new shape and are outlined in red." %
                                  (bad, "" if bad == 1 else "s"), True)

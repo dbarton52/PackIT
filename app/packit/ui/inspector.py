@@ -3,7 +3,7 @@ summary when nothing is selected, or the corner list while editing the footprint
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from .. import model as M
@@ -158,14 +158,22 @@ class Inspector(QWidget):
         doc = self.host.doc
         d, b, P = doc.d, doc.box, doc.plate
         lid = doc.surface == "lid"
-        self.title.setText("Lid organiser" if lid else "Box floor")
+        self.title.setText(doc.surface_name())
         body, lay = self._body()
         u = lambda v: M.with_unit(d, v)
+        if doc.is_tray():
+            self._tray(lay)
         sec = Section(b.get("name") or "Box", "sum-box")
-        sec.add(None, self._kv([
-            ("Inside", "%s × %s × %s" % (M.to_units(d, b["W"]), M.to_units(d, b["D"]), u(b["H"]))),
-            ("Footprint", ("Custom, %d corners" % len(b["shape"])) if b.get("shape") else "Rectangle, %s corners" % u(b["r"])),
-            ("Lid depth", u(b["lid"]) if b["lid"] else "No lid organiser")]))
+        rows = [("Inside", "%s × %s × %s" % (M.to_units(d, b["W"]), M.to_units(d, b["D"]), u(b["H"])))]
+        sx, sy = doc.slope()
+        if abs(sx) > 1e-4 or abs(sy) > 1e-4:
+            W2, D2 = doc.box_size("lid")
+            rows.append(("At the rim", "%s × %s, sloped walls" % (M.to_units(d, W2), u(D2))))
+        rows += [("Footprint", ("Custom, %d corners" % len(b["shape"])) if b.get("shape") else
+                  "Rectangle, %s corners" % u(b["r"])),
+                 ("Lid depth", u(b["lid"]) if b["lid"] else "No lid organiser"),
+                 ("Trays", "%d lift-out" % len(d["trays"]) if d["trays"] else "None")]
+        sec.add(None, self._kv(rows))
         sec.add(None, self._buttons([("foot", "Edit footprint", lambda: self.host.set_foot(True), None),
                                      ("box", "Box settings…", lambda: self.host.command("box"), None)]))
         lay.addWidget(sec)
@@ -207,6 +215,7 @@ class Inspector(QWidget):
             over = doc.height_over(h) > 0
             bt = QPushButton("%s%s    %s×%s" % (h["name"], "  · won't fit" if bad else "  · hits lid" if over else "",
                                                 M.to_units(d, w), M.to_units(d, dd)))
+            bt.setToolTip("Select this holder to change it")
             bt.setStyleSheet("QPushButton{text-align:left;border:0;background:transparent;padding:3px 4px;%s}"
                              "QPushButton:hover{background:#ffffff}" % (
                                  "color:%s;" % C["bad"] if bad else "color:%s;" % C["warnInk"] if over else ""))
@@ -233,6 +242,7 @@ class Inspector(QWidget):
 
         name = QLineEdit(h["name"])
         name.setStyleSheet("font-size:12pt;font-weight:600;padding:4px 6px")
+        name.setToolTip("The holder's name, shown in the list and the print files. Press Enter to keep it.")
         name.editingFinished.connect(lambda: name.text().strip() and name.text().strip() != h["name"] and
                                      change(lambda x, t=name.text().strip(): x.update(name=t)))
         lay.addWidget(name)
@@ -253,12 +263,29 @@ class Inspector(QWidget):
         lay.addWidget(self._hint(k))
         if not doc.fits(h):
             lay.addWidget(self._note("This holder doesn't fit where it is. Move it, or make it smaller below.", True))
+        tip = doc.tip_risk(h)
+        if tip > 3.0:
+            lay.addWidget(self._note("Tools stand %.0f times higher than their holes are deep, so they may tip over "
+                                     "or fall out when the box moves. Make the holder taller, or lay them flat." %
+                                     tip, False))
         over = doc.height_over(h)
         if over > 0:
             lay.addWidget(self._note("Tools stand <b>%s</b> above the %s, so the lid won't close. Lower the holder, "
                                      "shorten what sticks up, or lay the tool flat." %
                                      (M.with_unit(d, over), "lid" if doc.surface == "lid" else "rim"), False))
 
+        sp = doc.split_plan(h)
+        if sp is not None:
+            bed = "%s × %s" % (M.to_units(d, P["bed"]["x"]), M.with_unit(d, P["bed"]["y"]))
+            if sp["ok"]:
+                lay.addWidget(self._note("Bigger than your %s print bed, so it prints in <b>%d pieces</b> cut along "
+                                         "the dashed lines.%s" % (bed, sp["n"], " Clips across each cut hold them "
+                                                                  "together." if True else ""), False))
+            elif not P.get("splitBig", True):
+                lay.addWidget(self._note("Too big for your %s print bed. Turn on <b>Split holders bigger than the "
+                                         "bed</b> in Box settings, or make it smaller." % bed, True))
+            else:
+                lay.addWidget(self._note("Too big for your %s print bed even in pieces. Make it smaller." % bed, True))
         sec = Section("Position", "h-pos")
         for label, key in (("From left", "x"), ("From back", "y")):
             le = LenEdit(doc, h[key])
@@ -272,7 +299,12 @@ class Inspector(QWidget):
 
         spec = M.PSPEC.get(h["geo"], [])
         sec = Section("Shape" if h["geo"] == "outline" else "Layout", "h-layout")
+        graded = bool(M.graded(h["geo"], h["p"]))
+        if h["geo"] in M.GRADED_GEOS:
+            self._sizes(sec, h, change)
         for key, label, unit, lo, hi, integer in spec:
+            if graded and key in ("cols", "dia", "pitch", "af", "count", "slotW"):
+                continue
             if unit == "mm":
                 le = LenEdit(doc, h["p"].get(key))
                 le.committed.connect(lambda v, key=key, lo=lo, hi=hi: self._len(
@@ -282,12 +314,60 @@ class Inspector(QWidget):
                 le.committed.connect(lambda v, key=key, lo=lo, hi=hi: self._int(
                     v, lambda x, v=v: x["p"].update({key: max(lo, min(hi, int(v)))}), change))
             sec.add(label, le)
+        if h["geo"] == "tray":
+            sec.note("Traced from a photo: %d pocket%s. Pocket depth per tool:" % (
+                len(h["p"]["tools"]), "" if len(h["p"]["tools"]) == 1 else "s"))
+            for i, t in enumerate(h["p"]["tools"]):
+                le = LenEdit(doc, t.get("depth", 12.0))
+                le.setToolTip("How deep the pocket for %s is. About 60%% of the tool's thickness holds it well." %
+                              t.get("name", "this tool"))
+
+                def set_depth(x, v, i=i):
+                    x["p"]["tools"][i]["depth"] = round(max(2.0, min(80.0, v)), 2)
+                    x["h"] = round(max(t2["depth"] for t2 in x["p"]["tools"]) + x["p"].get("floor", 3.0), 2)
+                le.committed.connect(lambda v, set_depth=set_depth: self._len(
+                    v, lambda x, v=v: set_depth(x, v), False, change))
+                sec.add(t.get("name", "Tool %d" % (i + 1))[:22], le)
+            cb = QCheckBox("Finger notches")
+            cb.setToolTip("A round scoop beside each pocket so you can get a finger under the tool")
+            cb.setChecked(bool(h["p"].get("notches", True)))
+            cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notches=on)))
+            sec.add(None, cb)
+        if h["geo"] == "shaped":
+            from .. import shaped
+            from ..solids import FLOOR, socket_floor
+            names = [(h["p"].get("shapes") or {}).get(t["ref"], {}).get("name") or "a tool"
+                     for t in h["p"].get("tools") or []]
+            sec.note("Pockets shaped to the underside of %s." % (", ".join(names) if names else "no tools yet"))
+            arr = QPushButton("Arrange tools and pockets…")
+            arr.setObjectName("Primary")
+            arr.setToolTip("Add or remove tools, move and turn them, and set how deep each sinks in and how much "
+                           "finger room it gets")
+            arr.clicked.connect(lambda: host.edit_shaped(h["id"]))
+            sec.add(None, arr)
+            fl = socket_floor(doc) if doc.grid_on() else FLOOR
+            need = shaped.needed_height(h["p"], fl)
+            if float(h["h"]) < need - 0.05:
+                sec.note("The deepest pocket needs the holder %s tall; at this height the pockets are cut "
+                         "shallower." % M.with_unit(d, need), True)
+            for msg in shaped.problems(h["p"]):
+                sec.note(msg, True)
         if h["geo"] == "outline":
             sec.note("Traced from %s. Trace the tool again to change the outline." % (h["p"].get("src") or "a photo"))
             cb = QCheckBox("Finger notch to lift the tool out")
             cb.setChecked(bool(h["p"].get("notch", True)))
             cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notch=on)))
             sec.add(None, cb)
+        if h["geo"] in ("cup", "gfbin"):
+            for key, text, tip in (("tab", "Label tab at the back", "A sloped shelf along the back of each "
+                                    "compartment to write or stick a label on"),
+                                   ("scoop", "Scoop at the front", "A curved front inside each compartment, so "
+                                    "small screws slide out onto your fingers")):
+                cb = QCheckBox(text)
+                cb.setToolTip(tip)
+                cb.setChecked(bool(h["p"].get(key)))
+                cb.toggled.connect(lambda on, key=key: change(lambda x: x["p"].update({key: on})))
+                sec.add(None, cb)
         if h["geo"] in M.THROUGH_GEOS:
             cb = QCheckBox("Tools drop through the plate")
             cb.setToolTip("Cuts matching holes in the base plate so long blades and handles can hang below")
@@ -296,6 +376,18 @@ class Inspector(QWidget):
             sec.add(None, cb)
         lay.addWidget(sec)
 
+        if h["geo"] in M.NOPRINT:
+            lay.addWidget(self._hint(
+                "Nothing is printed for this. Holders keep off it, so the space stays free." if h["geo"] == "keep"
+                else ("The plate gets a recess underneath, so it sits flat over the bump."
+                      if doc.blocks(h) is False else
+                      "Too tall to hide under the plate, so holders keep off it.")))
+            lay.addWidget(self._buttons([
+                ("rotate", "Rotate", lambda: host.command("rotate"), None),
+                ("dup", "Duplicate", lambda: host.command("dup"), None),
+                ("del", "Delete", lambda: host.command("delete"), "Danger")]))
+            self._set(body, lay)
+            return
         sec = Section("Height", "h-height")
         if h["geo"] == "gfbin":
             le = LenEdit(doc, h["p"].get("hu", 3), unit="× 7 mm", integer=True)
@@ -356,6 +448,178 @@ class Inspector(QWidget):
             ("plus", "Save to my holders", lambda: host.command("savepreset"), None),
             ("del", "Delete", lambda: host.command("delete"), "Danger")]))
         self._set(body, lay)
+
+    def _tray(self, lay):
+        """Settings of the lift-out tray being laid out."""
+        host, doc = self.host, self.host.doc
+        d, t = doc.d, doc.tray()
+        u = lambda v: M.with_unit(d, v)
+        key = t["key"]
+
+        def change(fn):
+            def apply():
+                fn(doc.tray(key))
+                doc._leg_cache.clear()
+            host.mutate(apply)
+
+        sec = Section("Lift-out tray", "tray")
+        name = QLineEdit(t["name"])
+        name.setToolTip("The tray's name, shown on its button above the plan and in the print list")
+        name.editingFinished.connect(lambda: name.text().strip() and name.text().strip() != t["name"] and
+                                     change(lambda x, v=name.text().strip(): x.update(name=v)))
+        sec.add("Name", name)
+        z = LenEdit(doc, t["z"])
+        z.setToolTip("How high the underside of the tray sits above the box floor. The legs are cut to match.")
+        low = doc.below(key)
+        lowz = doc.surface_z(low)
+
+        def set_z(v):
+            if v is None or v == "bad":
+                return self.host.say("Enter a height, for example 120 or 4 3/4 in.", True)
+            if not (lowz + 20 <= v <= doc.box["H"] - 10):
+                return self.host.say("The tray needs to sit between %s and %s above the floor." % (
+                    u(lowz + 20), u(doc.box["H"] - 10)), True)
+            change(lambda x, v=v: x.update(z=round(v, 2)))
+            doc._rename_trays()
+        z.committed.connect(set_z)
+        sec.add("Height above floor", z)
+        rim = LenEdit(doc, t["rim"])
+        rim.setToolTip("Height of the wall round the tray's edge, above its floor")
+        rim.committed.connect(lambda v: v not in (None, "bad") and change(lambda x, v=v: x.update(
+            rim=max(3.0, min(80.0, v)))))
+        sec.add("Rim height", rim)
+        cb = QCheckBox("Handles on the left and right")
+        cb.setToolTip("Raised tabs with a finger slot on the two short sides, to lift the tray out")
+        cb.setChecked(bool(t.get("handles", True)))
+        cb.toggled.connect(lambda on: change(lambda x: x.update(handles=on)))
+        sec.add(None, cb)
+        cb = QCheckBox("Stands on legs")
+        cb.setToolTip("Posts down to the layer below hold the tray at its height. Turn off if it rests on a ledge "
+                      "in the box.")
+        cb.setChecked(bool(t.get("legs", True)))
+        cb.toggled.connect(lambda on: change(lambda x: x.update(legs=on)))
+        sec.add(None, cb)
+        W, D = doc.box_size()
+        T = doc.plate["t"]
+        spots = doc.leg_spots(key) if t.get("legs", True) else []
+        room = doc.surface_height()
+        tops = T + t["rim"] + (24.0 if t.get("handles", True) else 0.0)
+        rows = [("Outside", "%s × %s" % (M.to_units(d, W - 2 * doc.plate["clr"]), u(D - 2 * doc.plate["clr"]))),
+                ("Room above", u(room))]
+        if spots:
+            rows.append(("Legs", "%d, %s long" % (len(spots), u(t["z"] - doc.base_z(low)))))
+        g = doc.grow()
+        if g[0] > 0.3 or g[1] > 0.3:
+            rows.append(("Wider than floor", "%s each side" % u(max(g))))
+        sec.add(None, self._kv(rows))
+        if tops > room:
+            sec.add(None, self._note("The rim%s reaches <b>%s</b> above the tray floor, past the %s of room. Lower "
+                                     "the rim or raise the layer above." % (
+                                         " and handles" if t.get("handles", True) else "", u(tops), u(room)), True))
+        bad = [h for h in doc.holders(low) if not doc.fits(h, low)]
+        if bad and spots:
+            sec.add(None, self._note("%d holder%s on %s sit where the legs stand." % (
+                len(bad), "" if len(bad) == 1 else "s", doc.surface_name(low)), True))
+        sec.note("Grey squares on %s show where the legs stand. Holders there turn red." % doc.surface_name(low))
+
+        def free():
+            out = {}
+            host.mutate(lambda: out.update(n=doc.free_leg_spots(key)))
+            host.say("Legs moved to free spots." if not out["n"] else
+                     "%d leg%s still sit on a holder below: make room near the edge." % (
+                         out["n"], "" if out["n"] == 1 else "s"), bool(out["n"]))
+        # one per row: side by side they're wider than the panel
+        sec.add(None, self._buttons([("rotate", "Move legs to free spots", free, None)]))
+        sec.add(None, self._buttons([("del", "Remove tray", lambda: host.command("deltray"), "Danger")]))
+        lay.addWidget(sec)
+
+    def _sizes(self, sec, h, change):
+        """Graduated sizes: a set to start from, the size list, clearance, wall and size marks."""
+        d, p, geo = self.host.doc.d, h["p"], h["geo"]
+        combo = QComboBox()
+        # long set names mustn't widen the panel past the window
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(12)
+        combo.addItem("Same size for every %s" % ("slot" if geo == "slots" else "hole"), "")
+        for st in M.SIZE_SETS:
+            if st[2] == geo:
+                combo.addItem(st[1], st[0])
+        combo.addItem("My own sizes", "own")
+        cur = ""
+        if p.get("sizes"):
+            cur = next((k for k, st in M.SETS.items() if st["geo"] == geo and M.set_sizes(k) == p["sizes"]), "own")
+        combo.setCurrentIndex(max(0, combo.findData(cur)))
+        combo.setToolTip("Pick a standard set to size each hole to its tool, or keep every hole the same size")
+
+        def pick(i):
+            k = combo.itemData(i)
+            if k == cur:
+                return
+            if k == "":
+                change(lambda x: x["p"].pop("sizes", None), True)
+            elif k == "own":
+                if not p.get("sizes"):
+                    self.host.say("Type your sizes in the Sizes box, separated by commas, for example 10, 12, 13.")
+                    self.refresh()
+            else:
+                st = M.SETS[k]
+
+                def apply(x, k=k, st=st):
+                    x["p"]["sizes"] = M.set_sizes(k)
+                    x["p"]["clr"] = st["clr"]
+                    x["p"].setdefault("gap", 4.0 if geo != "slots" else 5.0)
+                    x["p"].setdefault("marks", True)
+                change(apply, True)
+        combo.currentIndexChanged.connect(pick)
+        sec.add("Sizes from", combo)
+        two = geo == "slots"
+        le = QLineEdit(M.sizes_text(d, p))
+        le.setPlaceholderText("Type sizes: 10, 12, 13")
+        le.setToolTip(
+            "One entry per %s, separated by commas, in %s (add in or mm to mix). Write mark=size to engrave a "
+            "different mark, for example 10=17.8 for a 10 mm socket that is 17.8 mm across.%s" % (
+                "slot" if two else "hole", "inches" if d["units"] == "in" else "millimetres",
+                " For slots, give width x length, for example 8=4.5x16." if two else
+                " Clearance is added to each size."))
+
+        def typed():
+            t = le.text().strip()
+            try:
+                new = M.parse_sizes(d, t, two)
+            except ValueError as e:
+                self.host.say(str(e) + " Use numbers separated by commas, for example 10, 12, 13.", True)
+                return
+            if new == (p.get("sizes") or []):
+                return
+
+            def apply(x, new=new):
+                if new:
+                    x["p"]["sizes"] = new
+                    x["p"].setdefault("clr", 0.5)
+                    x["p"].setdefault("gap", 4.0 if geo != "slots" else 5.0)
+                    x["p"].setdefault("marks", True)
+                else:
+                    x["p"].pop("sizes", None)
+            change(apply, True)
+        le.editingFinished.connect(typed)
+        sec.add("Sizes", le)
+        if not p.get("sizes"):
+            return
+        c = LenEdit(self.host.doc, p.get("clr", 0.5))
+        c.setToolTip("Added to every size so each tool drops in. About 0.3 mm for bits, 1 mm for sockets.")
+        c.committed.connect(lambda v: self._len(v, lambda x, v=v: x["p"].update(clr=min(5.0, v)), True, change))
+        sec.add("Clearance", c)
+        g = LenEdit(self.host.doc, p.get("gap", 4.0))
+        g.setToolTip("Plastic left between neighbouring %s" % ("slots" if two else "holes"))
+        g.committed.connect(lambda v: self._len(v, lambda x, v=v: x["p"].update(gap=max(1.0, min(40.0, v))),
+                                                True, change))
+        sec.add("Wall between", g)
+        cb = QCheckBox("Engrave each size")
+        cb.setToolTip("Engraves each mark in a strip in front of its %s, so you can see where every tool goes" %
+                      ("slot" if two else "hole"))
+        cb.setChecked(bool(p.get("marks")))
+        cb.toggled.connect(lambda on: change(lambda x: x["p"].update(marks=on), True))
+        sec.add(None, cb)
 
     def _len(self, v, setter, check, change):
         if v is None or v == "bad" or v < 0:

@@ -201,6 +201,47 @@ def label_cs(text, x0, x1, ymid, size):
     return m3d.CrossSection(polys, m3d.FillRule.EvenOdd)
 
 
+ID_DEPTH = 0.4
+
+
+def engrave_id(solid, text, size=6.0):
+    """Engrave a short part ID into the underside, mirrored so it reads with the part turned over.
+    It goes where the bottom face is solid, nearest the middle; left off if there's no room."""
+    if solid is None or not text:
+        return solid
+    res = text_polygons(text, size)
+    if not res:
+        return solid
+    polys, tw, th = res
+    bb = solid.bounding_box()
+    z0 = bb[2]
+    foot = solid.slice(z0 + 0.05)
+    if foot.is_empty():
+        return solid
+    cx, cy = (bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2
+    base = m3d.CrossSection([[(-x + tw / 2, -y + th / 2) for x, y in p] for p in polys if len(p) >= 3],
+                            m3d.FillRule.EvenOdd)
+    pad = base.offset(1.2, m3d.JoinType.Round)
+    w, d = bb[3] - bb[0], bb[4] - bb[1]
+    tries = [(0, 0)] + [(fx * w, fy * d) for f in (0.15, 0.3) for fx, fy in
+                        ((f, 0), (-f, 0), (0, f), (0, -f), (f, f), (-f, -f), (f, -f), (-f, f))]
+    for dx, dy in tries:
+        spot = pad.translate((cx + dx, cy + dy))
+        if (spot - foot).area() < 0.05:
+            cut = prism(base.translate((cx + dx, cy + dy)), z0 - 1, z0 + ID_DEPTH)
+            return solid - cut
+    return solid
+
+
+def fit_slice(solid, depth=6.0):
+    """The top few millimetres of a part, moved down to the bed: a quick print to check tools fit."""
+    if solid is None:
+        return None
+    z1 = solid.bounding_box()[5]
+    box = m3d.Manifold.cube((1e4, 1e4, depth)).translate((-5e3, -5e3, z1 - depth))
+    return (solid ^ box).translate((0, 0, -(z1 - depth)))
+
+
 def to_world(man, depth):
     """Plan coordinates (y down the page) -> world (y towards the back), keeping x."""
     return man.mirror((0, 1, 0)).translate((0, depth, 0))
@@ -213,8 +254,9 @@ def through_cuts(doc, h):
         return []
     dm = doc.dims(h)
     out = []
+    adj = float(doc.plate.get("fitAdjust", 0.0) or 0.0) / 2
     for c in dm["g"]["cuts"]:
-        cs = cut_cs(c, dm["ox"], dm["oy"])
+        cs = cut_cs(c, dm["ox"], dm["oy"], 0.0 if c.get("notch") else adj)
         if h.get("rot", 0) % 180:
             cs = cs.rotate(90).translate((dm["ud"], 0))
         out.append(cs.translate((h["x"], h["y"])))
@@ -224,6 +266,11 @@ def through_cuts(doc, h):
 def holder_extras(doc, h, surface):
     """Things that depend on where a holder sits, in its placed frame: peg sockets, clip pockets
     and Gridfinity feet (x, y, w, d), one under each cell the holder covers."""
+    with doc.on(surface):
+        return _holder_extras(doc, h, surface)
+
+
+def _holder_extras(doc, h, surface):
     x, y, w, d = doc.rect(h)
     sockets, pockets, feet = [], [], []
     if doc.gf_on():
@@ -254,19 +301,26 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
     fl = socket_floor(doc) if sockets else FLOOR
     fl = min(fl, H - 1.0)
     geo, p = h["geo"], h["p"]
+    adj = float(doc.plate.get("fitAdjust", 0.0) or 0.0) / 2      # hole size adjust is on the diameter
+    bottoms = []                 # (cut, z of its floor) for the hollowing below
     body_cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, GF_BIN_R if geo == "gfbin" or doc.gf_on() else 2.0, 6))
     if geo == "tubes":
         base_h = min(H, max(fl, 2.0))
         body = prism(body_cs, 0, base_h)
         tubes = union([prism(cs_circle(r["x"] + ox, r["y"] + oy, r["ro"]), 0, H) for r in g["rings"]])
-        holes = union([prism(cs_circle(r["x"] + ox, r["y"] + oy, r["ri"]), base_h, H + 1) for r in g["rings"]])
+        holes = union([prism(cs_circle(r["x"] + ox, r["y"] + oy, r["ri"] + adj), base_h, H + 1) for r in g["rings"]])
         solid = union([body, tubes])
         if holes is not None:
             solid = solid - holes
     else:
         solid = prism(body_cs, 0, H)
         cuts = []
-        if geo in ("cup", "gfbin"):
+        if geo == "shaped":
+            from . import shaped
+            cav = shaped.cavity(p, H, fl)
+            if cav is not None:
+                cuts.append(cav.translate((ox, oy, 0)))
+        elif geo in ("cup", "gfbin"):
             cuts += [prism(cs_poly(PL.rounded_rect(c["x"] + ox, c["y"] + oy, c["w"], c["h"], 1.5, 4)), fl, H + 1)
                      for c in g["divs"]]
         elif geo != "block":
@@ -280,16 +334,81 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
             else:
                 depth = H - fl
             for c in g["cuts"]:
-                cs = cut_cs(c, ox, oy)
-                z0 = -1.0 if through else H - depth
-                if c.get("notch"):
+                cs = cut_cs(c, ox, oy, 0.0 if c.get("notch") else adj)
+                z0 = -1.0 if through else H - (min(H - fl, float(c["depth"])) if c.get("depth") else depth)
+                if c.get("notch") and not c.get("depth"):
                     z0 = max(z0, H - depth)
                 cuts.append(prism(cs, z0, H + 1))
+                bottoms.append((c, z0))
         if geo == "gfbin" and p.get("lip", True) and H > M.GF_LIP + fl + 1:
             cuts.append(gf_lip_cut(uw, ud, H))
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
+        if geo in ("cup", "gfbin") and (p.get("tab") or p.get("scoop")):
+            top = H - (M.GF_LIP + 0.6 if geo == "gfbin" and p.get("lip", True) else 0.8)
+            add = []
+            for c in g["divs"]:
+                x0, x1 = c["x"] + ox - 0.01, c["x"] + ox + c["w"] + 0.01
+                y0, y1 = c["y"] + oy - 0.01, c["y"] + oy + c["h"] + 0.01
+                if p.get("tab") and c["h"] > 25 and top - fl > 14:
+                    t = min(13.0, c["h"] * 0.3)
+                    pts = [(x, y, z) for x in (x0, x1) for y, z in ((y0, top), (y0 + t, top), (y0 + t, top - 1.4),
+                                                                     (y0, top - t - 1.4))]
+                    add.append(m3d.Manifold.hull_points(pts))
+                if p.get("scoop") and c["h"] > 20:
+                    R = min(14.0, c["h"] / 3, (top - fl) * 0.7)
+                    if R > 3:
+                        blk = m3d.Manifold.cube((x1 - x0, R, R)).translate((x0, y1 - R, fl - 0.01))
+                        cyl = m3d.Manifold.cylinder(x1 - x0 + 2, R, R, 48).rotate((0, 90, 0)).translate(
+                            (x0 - 1, y1 - R, fl + R))
+                        add.append(blk - cyl)
+            ad = union(add)
+            if ad is not None:
+                solid = union([solid, ad])
+    tcs = text_cs(doc, h)
+    style = doc.plate.get("labelStyle", "engraved")
+    if tcs is not None:
+        if style == "raised":
+            solid = union([solid, prism(tcs, H - 0.01, H + LABEL_DEPTH)])
+        else:
+            solid = solid - prism(tcs, H - LABEL_DEPTH, H + 1)
+    if h.get("rot", 0) % 180:
+        solid = solid.rotate((0, 0, 90)).translate((ud, 0, 0))
+    extra = []
+    for sx, sy in sockets:
+        extra.append(prism(cs_circle(sx, sy, peg_r(doc) + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA))
+    for cx, cy, v in pockets:
+        extra.append(prism(dogbone(cx, cy, v, CLIP_CLEAR), H - CLIP_POCKET, H + 1))
+    ex = union(extra)
+    if ex is not None:
+        solid = solid - ex
+    if doc.plate.get("hollow") and not feet and geo not in ("tubes", "cup", "gfbin", "block", "shaped") and H >= 18:
+        cav = hollow_cavity(doc, h, body_cs, bottoms, ox, oy, ud, H, sockets, pockets, adj)
+        if cav is not None:
+            solid = solid - cav
+    if feet:
+        ft = union([gf_foot(*f) for f in feet])
+        thr = [cs.translate((-h["x"], -h["y"])) for cs in through_cuts(doc, h)]
+        if thr:
+            ft = ft - prism(union_cs(thr), -1, M.GF_BASE + 0.02)
+        if doc.plate.get("gfMagnets"):
+            ft = ft - union([magnet_holes(*f) for f in feet])
+        solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
+        if doc.plate.get("gfScrews"):
+            sc = [screw_holes(*f) for f in feet]
+            sc = [x for x in sc if x is not None]
+            if sc:
+                solid = solid - union(sc)
+    return solid
+
+
+def text_cs(doc, h):
+    """The holder's label and size marks as one 2D outline (unrotated frame), or None."""
+    dm = doc.dims(h)
+    g, uw, ud, ox, oy = dm["g"], dm["uw"], dm["ud"], dm["ox"], dm["oy"]
+    geo = h["geo"]
+    parts = []
     text = (h.get("label") or "").strip()
     if text and geo not in NO_LABEL:
         # engraved along the front rim; beside the finger notch when there is one
@@ -301,24 +420,168 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         ymid = ud - band / 2
         cs = label_cs(text, x0, x1, ymid, size)
         if cs is not None and not cs.is_empty():
-            solid = solid - prism(cs, H - LABEL_DEPTH, H + 1)
+            parts.append(cs)
+    for mk in g.get("marks") or []:
+        if not mk["t"]:
+            continue
+        cs = label_cs(mk["t"], ox + mk["x"] - mk["w"] / 2 + 0.5, ox + mk["x"] + mk["w"] / 2 - 0.5, oy + mk["y"],
+                      min(4.2, M.MARK_BAND * 0.6))
+        if cs is not None and not cs.is_empty():
+            parts.append(cs)
+    if not parts:
+        return None
+    return union_cs(parts)
+
+
+def inlay_solid(doc, h):
+    """For two-colour labels: the text that fills the engraving, flush with the top, in the holder's
+    placed frame (as holder_solid). Print it in a second colour; slicers keep it as a part of the holder."""
+    tcs = text_cs(doc, h)
+    if tcs is None:
+        return None
+    dm = doc.dims(h)
+    H = float(h["h"])
+    sol = prism(tcs, H - LABEL_DEPTH, H)
     if h.get("rot", 0) % 180:
-        solid = solid.rotate((0, 0, 90)).translate((ud, 0, 0))
-    extra = []
-    for sx, sy in sockets:
-        extra.append(prism(cs_circle(sx, sy, peg_r(doc) + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA))
-    for cx, cy, v in pockets:
-        extra.append(prism(dogbone(cx, cy, v, CLIP_CLEAR), H - CLIP_POCKET, H + 1))
-    ex = union(extra)
-    if ex is not None:
-        solid = solid - ex
-    if feet:
-        ft = union([gf_foot(*f) for f in feet])
-        thr = [cs.translate((-h["x"], -h["y"])) for cs in through_cuts(doc, h)]
-        if thr:
-            ft = ft - prism(union_cs(thr), -1, M.GF_BASE + 0.02)
-        solid = union([solid.translate((0, 0, M.GF_BASE)), ft])
-    return solid
+        sol = sol.rotate((0, 0, 90)).translate((dm["ud"], 0, 0))
+    if doc.gf_on():
+        sol = sol.translate((0, 0, M.GF_BASE))
+    return sol
+
+
+MAGNET = (3.25, 2.4)       # radius and depth of a 6 x 2 mm magnet hole
+
+
+def magnet_holes(x, y, w, d):
+    """Four magnet holes under a Gridfinity foot (13 mm from the cell's middle, as the standard)."""
+    cx, cy = x + w / 2, y + d / 2
+    k = min(13.0, w / 2 - 5, d / 2 - 5)
+    if k < 6:
+        return None
+    r, dp = MAGNET
+    return union([prism(cs_circle(cx + sx * k, cy + sy * k, r), -0.01, dp) for sx in (-1, 1) for sy in (-1, 1)])
+
+
+SCREW = (1.6, 6.0)         # an M3 screw hole up into the foot, in the middle of each magnet hole
+
+
+def screw_holes(x, y, w, d):
+    """Four M3 screw holes under a Gridfinity foot, where the magnet holes are, to screw bins to the plate."""
+    cx, cy = x + w / 2, y + d / 2
+    k = min(13.0, w / 2 - 5, d / 2 - 5)
+    if k < 6:
+        return None
+    r, dp = SCREW
+    return union([prism(cs_circle(cx + sx * k, cy + sy * k, r), -0.01, dp) for sx in (-1, 1) for sy in (-1, 1)])
+
+
+def hollow_cavity(doc, h, body_cs, bottoms, ox, oy, ud, H, sockets, pockets, adj):
+    """A cavity under a tall holder to save plastic: open at the bottom, stepping in as it rises so it
+    prints without supports, and kept clear of every pocket floor, peg socket and clip by a solid wall."""
+    wall = 2.4
+    rot = h.get("rot", 0) % 180
+
+    def turned(cs):
+        return cs.rotate(90).translate((ud, 0)) if rot else cs
+    base = turned(body_cs.offset(-wall, m3d.JoinType.Round))
+    near = [cs_circle(sx, sy, peg_r(doc) + PEG_CLEAR + 1.6) for sx, sy in sockets]
+    near += [dogbone(cx, cy, v, 1.8) for cx, cy, v in pockets]
+    if near:
+        base = base - union_cs(near)
+    grown = [(turned(cut_cs(c, ox, oy, wall + max(0.0, adj))), z0) for c, z0 in bottoms]
+    top = H - 3.0
+    step, inset = 1.0, 0.8
+    layers = []
+    z, k = 0.0, 0
+    while z < top and k < 120:
+        zt = min(top, z + step)
+        cs = base.offset(-inset * k, m3d.JoinType.Square) if k else base
+        # keep a wall under every pocket whose floor is at or below this layer
+        av = [g for g, z0 in grown if z0 - wall < zt]
+        if av:
+            cs = cs - union_cs(av)
+        if cs.is_empty() or cs.area() < 4:
+            if k > 3:
+                break
+        else:
+            layers.append(prism(cs, z - (0.01 if k == 0 else 0), zt + 0.001))
+        z += step
+        k += 1
+    return union(layers)
+
+
+def top_cs(doc, h):
+    """What is solid at the top of a holder, in its placed frame (2D)."""
+    dm = doc.dims(h)
+    g, uw, ud, ox, oy = dm["g"], dm["uw"], dm["ud"], dm["ox"], dm["oy"]
+    if h["geo"] == "tubes":
+        cs = union_cs([cs_circle(r["x"] + ox, r["y"] + oy, r["ro"]) for r in g["rings"]]) - \
+            union_cs([cs_circle(r["x"] + ox, r["y"] + oy, r["ri"]) for r in g["rings"]])
+    else:
+        cs = cs_poly(PL.rounded_rect(0, 0, uw, ud, 3.0, 6))
+        holes = [cut_cs(c, ox, oy) for c in g["cuts"]]
+        holes += [cs_poly(PL.rounded_rect(q["x"] + ox, q["y"] + oy, q["w"], q["h"], 1.5, 4)) for q in g["divs"]]
+        if holes:
+            cs = cs - union_cs(holes)
+    if h.get("rot", 0) % 180:
+        cs = cs.rotate(90).translate((ud, 0))
+    return cs
+
+
+def seam_clip_spots(doc, h, plan):
+    """Clip pockets across the seams of a holder split for the print bed: (x, y, vertical) in the
+    holder's placed frame, where the top is solid on both sides of the seam."""
+    if not plan or not (plan["xs"] or plan["ys"]):
+        return []
+    dm = doc.dims(h)
+    w, d = dm["w"], dm["d"]
+    top = top_cs(doc, h)
+    out = []
+    for vertical, seams, L in ((True, plan["xs"], d), (False, plan["ys"], w)):
+        for sv in seams:
+            good = []
+            t = 6.0
+            while t <= L - 6.0:
+                cx, cy = (sv, t) if vertical else (t, sv)
+                if (dogbone(cx, cy, vertical, 0.8) - top).area() < 0.05:
+                    good.append(t)
+                t += 2.0
+            if not good:
+                continue
+            k = 3 if L > 180 else 2 if L > 60 else 1
+            picks = []
+            for q in range(k):
+                want = L * (q + 0.5) / k
+                c = min(good, key=lambda t: abs(t - want))
+                if all(abs(c - o) > 14 for o in picks):
+                    picks.append(c)
+            for t in sorted(picks):
+                out.append(((sv, t) if vertical else (t, sv)) + (vertical,))
+    return out
+
+
+def split_holder(doc, h, solid, plan):
+    """Cut a holder (placed frame) into bed-sized pieces along plan's seams, with clip pockets across
+    each seam. Returns [(piece solid, (x0, y0))]."""
+    clips = seam_clip_spots(doc, h, plan)
+    if clips:
+        top = solid.bounding_box()[5]
+        pk = union([prism(dogbone(x, y, v, CLIP_CLEAR), top - CLIP_POCKET, top + 1) for x, y, v in clips])
+        solid = solid - pk
+    dm = doc.dims(h)
+    xs = [-1e4] + plan["xs"] + [1e4]
+    ys = [-1e4] + plan["ys"] + [1e4]
+    out = []
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            box = prism(cs_poly([(xs[i], ys[j]), (xs[i + 1], ys[j]), (xs[i + 1], ys[j + 1]), (xs[i], ys[j + 1])]),
+                        -50, 1e3)
+            piece = solid ^ box
+            if not piece.is_empty() and piece.volume() > 1:
+                if doc.plate.get("partIds", True):
+                    piece = engrave_id(piece, doc.piece_id(h, len(out)), 5.0)
+                out.append((piece, (max(0.0, xs[i]), max(0.0, ys[j]))))
+    return out, clips
 
 
 def clip_solid():
@@ -330,6 +593,52 @@ def leg_solid(doc, height):
     body = prism(cs_poly(PL.rounded_rect(-LEG / 2, -LEG / 2, LEG, LEG, 2.0, 4)), 0, height)
     peg = prism(cs_circle(0, 0, r), height, height + PEG_H)
     return union([body, peg])
+
+
+def tray_leg_solid(doc, height, low_mount, cell=None):
+    """A post a lift-out tray stands on: a peg on top drops into a socket under the tray. Its foot
+    sits over a peg of the plate below, in a Gridfinity cell, or flat on the floor."""
+    r = peg_r(doc)
+    L = M.TRAY_LEG
+    z0 = M.GF_BASE if cell else 0.0
+    body = prism(cs_poly(PL.rounded_rect(-L / 2, -L / 2, L, L, 2.0, 4)), z0 - 0.01, height)
+    peg = prism(cs_circle(0, 0, r), height - 0.01, height + PEG_H)
+    parts = [body, peg]
+    if cell:
+        w, d = cell
+        parts.append(gf_foot(-w / 2 + M.GF_GAP / 2, -d / 2 + M.GF_GAP / 2, w - M.GF_GAP, d - M.GF_GAP))
+    solid = union(parts)
+    if low_mount == "grid":
+        solid = solid - prism(cs_circle(0, 0, r + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA)
+    return solid
+
+
+TRAY_HANDLE = (90.0, 24.0, 62.0, 15.0)      # tab length, height above the rim, slot length, slot height
+
+
+def tray_rim(doc, surface):
+    """The wall round a lift-out tray, with a raised handle on the left and right."""
+    t = doc.tray(surface)
+    T = doc.plate["t"]
+    outer = cs_poly(doc.tray_outline())
+    if outer.area() < 1e-6:
+        outer = cs_poly(doc.tray_outline()[::-1])
+    inner = cs_poly(doc.plate_poly())
+    if inner.area() < 1e-6:
+        inner = cs_poly(doc.plate_poly()[::-1])
+    top = T + t["rim"]
+    parts = [prism(outer - inner, 0, top)]
+    if t.get("handles", True):
+        tl, th, sl, sh = TRAY_HANDLE
+        x0, y0, x1, y1 = outer.bounds()
+        ym = (y0 + y1) / 2
+        k = M.TRAY_RIM
+        for xa in (x0, x1 - k):
+            tab = prism(cs_poly([(xa, ym - tl / 2), (xa + k, ym - tl / 2), (xa + k, ym + tl / 2), (xa, ym + tl / 2)]),
+                        T, top + th)
+            hole = m3d.Manifold.cube((k + 2, sl, sh)).translate((xa - 1, ym - sl / 2, top + th - sh - 4))
+            parts.append(tab - hole)
+    return union(parts)
 
 
 # ------------------------------------------------------------------ plate
@@ -355,7 +664,31 @@ def leg_points(doc):
 
 
 def plate_solid(doc, surface, holders=None):
-    """The whole base plate for one surface in plan coordinates, bottom at z=0 (not split)."""
+    """The whole base plate for one surface in plan coordinates, bottom at z=0 (not split).
+    A lift-out tray gets a solid floor, a rim with handles, and sockets for its legs underneath."""
+    with doc.on(surface):
+        if not doc.is_tray(surface):
+            return _plate_solid(doc, surface, holders)
+        T = doc.plate["t"]
+        outer = cs_poly(doc.tray_outline())
+        if outer.area() < 1e-6:
+            outer = cs_poly(doc.tray_outline()[::-1])
+        floor = prism(outer, 0, T)
+        if doc.plate["mount"] == "loose":
+            body = floor
+        else:
+            body = union([floor, _plate_solid(doc, surface, holders).translate((0, 0, T - 0.01))])
+        solid = union([body, tray_rim(doc, surface)])
+        if doc.tray(surface).get("legs", True):
+            r = peg_r(doc) + PEG_CLEAR
+            sock = union([prism(cs_circle(sp["tx"], sp["ty"], r), -0.01, PEG_H + SOCKET_EXTRA)
+                          for sp in doc.leg_spots(surface)])
+            if sock is not None:
+                solid = solid - sock
+        return solid
+
+
+def _plate_solid(doc, surface, holders=None):
     P = doc.plate_poly()
     cs = cs_poly(P)
     if cs.area() < 1e-6:
@@ -373,18 +706,36 @@ def plate_solid(doc, surface, holders=None):
     elif doc.plate["mount"] == "fused":
         parts = [solid]
         for h in holders:
+            if h["geo"] in M.NOPRINT:
+                continue
             hs = holder_solid(doc, h)
             parts.append(hs.translate((h["x"], h["y"], t - 0.01)))
         solid = union(parts)
     thr = union_cs([cs for h in holders for cs in through_cuts(doc, h)])
     if not thr.is_empty():
         solid = solid - prism(thr, -1, t + PEG_H + 1)
+    solid = _bump_recesses(doc, solid, holders, t)
     if surface == "floor":
         sock = [prism(cs_circle(x, y, peg_r(doc) + PEG_CLEAR), -0.01, PEG_H + SOCKET_EXTRA) for x, y in leg_points(doc)]
         s = union(sock)
         if s is not None:
             solid = solid - s
     return solid
+
+
+def _bump_recesses(doc, solid, holders, top):
+    """Recesses under the plate over bumps and ribs on the box floor."""
+    cuts = []
+    for h in holders:
+        if h["geo"] != "bump":
+            continue
+        x, y, w, d = doc.rect(h)
+        hg = min(float(h["p"].get("hgt", 3.0)) + 0.6, top - 0.8)
+        if hg <= 0:
+            continue
+        cuts.append(prism(cs_poly(PL.rounded_rect(x - 1, y - 1, w + 2, d + 2, 1.0, 4)), -1, hg))
+    u = union(cuts)
+    return solid - u if u is not None else solid
 
 
 def gf_plate_solid(doc, cs, holders):
@@ -397,7 +748,7 @@ def gf_plate_solid(doc, cs, holders):
     thr = union_cs([c for h in holders for c in through_cuts(doc, h)])
     if not thr.is_empty():
         solid = solid - prism(thr, -1, M.GF_PLATE_H + 1)
-    return solid
+    return _bump_recesses(doc, solid, holders, M.GF_PLATE_H)
 
 
 def _dove_cs(sx, sy, vertical, grow=0.0):
@@ -413,11 +764,16 @@ def _dove_cs(sx, sy, vertical, grow=0.0):
 
 def tile_solids(doc, surface):
     """Split the plate into bed-sized tiles. Returns [(name, solid in plan coordinates, (x0, y0))]."""
+    with doc.on(surface):
+        return _tile_solids(doc, surface)
+
+
+def _tile_solids(doc, surface):
     whole = plate_solid(doc, surface)
     xs, ys = doc.tile_seams()
     nx, ny = len(xs) - 1, len(ys) - 1
     P = doc.plate_poly()
-    top = max(doc.plate["t"] + PEG_H, M.GF_PLATE_H) + 2
+    top = max(doc.plate["t"] + PEG_H, M.GF_PLATE_H) + 2 + (doc.plate["t"] if doc.is_tray() else 0)
     big = 1e4
     # Gridfinity tiles are cut between cells and butt together: the bins hold them in line
     joint = doc.plate["joint"] == "dovetail" and not doc.gf_on()
@@ -452,7 +808,7 @@ def tile_solids(doc, surface):
             x1 = big if i == nx - 1 else xs[i + 1]
             y0 = -big if j == 0 else ys[j]
             y1 = big if j == ny - 1 else ys[j + 1]
-            box = prism(cs_poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]), -2, top + 50)
+            box = prism(cs_poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]), -2, 1e3)
             region = union([box] + tabs_own.get((i, j), []))
             cut = union(tabs_into.get((i, j), []))
             if cut is not None:
@@ -460,6 +816,8 @@ def tile_solids(doc, surface):
             piece = whole ^ region
             if piece.is_empty() or piece.volume() < 1:
                 continue
+            if doc.plate.get("partIds", True) and nx * ny > 1:
+                piece = engrave_id(piece, doc.tile_id(surface, n))
             n += 1
             out.append(("Tile %d" % n, piece, (xs[i], ys[j])))
     return out
@@ -470,12 +828,17 @@ def _key(*parts):
     return json.dumps(parts, sort_keys=True, default=str)
 
 
-def parts_for(doc, surfaces=("floor", "lid"), whole_plate=False):
+def parts_for(doc, surfaces=None, whole_plate=False):
     """Every printable part with world placements. Identical parts share one entry:
-    {"key","name","kind","build","instances":[(x,y,z)],"meta":{"surface","holder"}}"""
+    {"key","name","kind","build","instances":[(x,y,z)],"meta":{"surface","holder"}}.
+    The floor and lift-out trays share one world frame (the floor's), so they stack up in place;
+    the lid organiser has its own."""
     parts, order = {}, []
-    pw, pd = doc.plate_size()
+    if surfaces is None:
+        surfaces = doc.surfaces()
     P = doc.plate
+    pw0, pd0 = doc.plate_size("floor")
+    o0 = doc.origin("floor")
 
     def add(key, name, kind, build, inst, meta):
         if key not in parts:
@@ -487,76 +850,130 @@ def parts_for(doc, surfaces=("floor", "lid"), whole_plate=False):
     for s in surfaces:
         if s == "lid" and not doc.box["lid"]:
             continue
-        pre = "Lid " if s == "lid" else ""
-        holders = list(doc.holders(s))
-        gf = doc.gf_on()
+        if s not in doc.d["surfaces"]:
+            continue
+        # each surface builds from its own copy, so background builds never share a current surface
+        sd = M.Doc(doc.snapshot())
+        sd.d["surface"] = s
+        tray = sd.tray(s)
+        pre = "Lid " if s == "lid" else (tray["name"] + " " if tray else "")
+        pw, pd = sd.plate_size()
+        # shift into the floor's world frame (trays are bigger than the floor in a sloped tub)
+        if s == "lid":
+            sx, sy = 0.0, 0.0
+        else:
+            os_ = sd.origin()
+            sx, sy = os_[0] - o0[0], pd0 - (os_[1] - o0[1]) - pd
+        holders = list(sd.holders(s))
+        gf = sd.gf_on()
         riser = P["riser"] if s == "floor" and P["mount"] not in ("loose", "gridfinity") else 0.0
-        z_plate = riser
-        # Gridfinity holders carry their own feet, which sit in the plate's pockets from z=0
-        z_h = 0.0 if gf else riser + (0.0 if P["mount"] == "loose" else P["t"])
-        if P["mount"] != "loose":
-            hkey = _key([(h["geo"], h["p"], h["h"], h["x"], h["y"], h.get("rot"), h.get("through")) for h in holders])
+        z_plate = riser + sd.surface_z(s) if s != "lid" else 0.0
+        z_h = sd.base_z(s) if not gf or tray else 0.0
+        if gf and tray:
+            z_h = sd.surface_z(s) + P["t"]
+        skey = _key(common, s, sd.surface_z(s), tray)
+        if P["mount"] != "loose" or tray:
+            hkey = _key([(h["geo"], h["p"], h["h"], h["x"], h["y"], h.get("rot"), h.get("through")) for h in holders],
+                        sd.leg_spots(s) if tray else None)
+            pname = (tray["name"] + " floor") if tray else pre + "Base plate"
             if whole_plate:
-                key = _key("plate", s, common, hkey)
-                add(key, pre + "Base plate", "plate",
-                    (lambda s=s: to_world(plate_solid(doc, s), pd)), (0.0, 0.0, z_plate), {"surface": s})
+                key = _key("plate", skey, hkey)
+                add(key, pname, "plate",
+                    (lambda sd=sd, s=s, pd=pd: to_world(plate_solid(sd, s), pd)), (sx, sy, z_plate), {"surface": s})
             else:
-                key0 = _key("tiles", s, common, hkey)
-                nx, ny, tw, td = doc.tiles()
+                key0 = _key("tiles", skey, hkey)
+                nx, ny, tw, td = sd.tiles()
                 cache = {}
 
-                def tiles(s=s, key0=key0, cache=cache):
+                def tiles(sd=sd, s=s, key0=key0, cache=cache):
                     if key0 not in cache:
-                        cache[key0] = tile_solids(doc, s)
+                        cache[key0] = tile_solids(sd, s)
                     return cache[key0]
-                for k in range(nx * ny):
-                    i, j = k % nx, k // nx
+                for k in range(max(1, nx * ny)):
                     key = _key(key0, k)
+                    label = ("%s, tile %d" % (pname, k + 1)) if nx * ny > 1 else pname
+                    if not tray:
+                        label = "%sPlate tile %d" % (pre, k + 1)
+                    if nx * ny > 1:
+                        label += " [%s]" % sd.tile_id(s, k)
                     # each tile is placed where it sits; build() returns it in world coordinates
-                    add(key, "%sPlate tile %d" % (pre, k + 1), "plate",
-                        (lambda k=k, tiles=tiles: _tile_world(tiles(), k, pd)), (0.0, 0.0, z_plate),
+                    add(key, label, "plate",
+                        (lambda k=k, tiles=tiles, pd=pd: _tile_world(tiles(), k, pd)), (sx, sy, z_plate),
                         {"surface": s, "tile": k})
+        if tray and tray.get("legs", True):
+            low = sd.below(s)
+            ld = M.Doc(doc.snapshot())
+            ld.d["surface"] = low
+            zl = ld.base_z(low) if not ld.gf_on() else (0.0 if low == "floor" else ld.surface_z(low) + P["t"])
+            lpd = ld.plate_size()[1]
+            lo = ld.origin()
+            lsx, lsy = lo[0] - o0[0], pd0 - (lo[1] - o0[1]) - lpd
+            hgt = sd.surface_z(s) - zl
+            mount = P["mount"]
+            for sp in sd.leg_spots(s):
+                cell = (sp["r"][2] + M.GF_GAP, sp["r"][3] + M.GF_GAP) if ld.gf_on() else None
+                add(_key("trayleg", round(hgt, 2), mount, cell, P["grid"]), "%sleg" % pre, "leg",
+                    (lambda hgt=hgt, mount=mount, cell=cell: tray_leg_solid(doc, hgt, mount, cell)),
+                    (lsx + sp["x"], lsy + lpd - sp["y"], zl), {"surface": s})
         if P["mount"] == "fused":
             continue
         for h in holders:
-            sockets, pockets, feet = holder_extras(doc, h, s)
-            dm = doc.dims(h)
+            if h["geo"] in M.NOPRINT:
+                continue
+            sockets, pockets, feet = holder_extras(sd, h, s)
+            dm = sd.dims(h)
             key = _key("holder", h["geo"], h["p"], h["h"], h.get("rot", 0) % 180, h.get("through"), sockets, pockets,
-                       feet, P["grid"], P["roundGrid"] and doc.grid_on(), gf, h.get("label"),
+                       feet, P["grid"], P["roundGrid"] and sd.grid_on(), gf, h.get("label"),
                        dm["uw"], dm["ud"])
-            add(key, pre + (h["name"] or M.GEO_NAMES[h["geo"]]), "holder",
-                (lambda h=dict(h), sk=sockets, pk=pockets, ft=feet, d=dm["d"]:
-                 to_world(holder_solid(doc, h, sk, pk, ft), d)),
-                (h["x"], pd - h["y"] - dm["d"], z_h), {"surface": s, "holder": h["id"], "cat": h["cat"]})
-        clips = doc.clips(s)
-        for c in clips:
-            dx, dy = (CLIP_REACH + CLIP_LOBE, CLIP_LOBE) if c["v"] else (CLIP_LOBE, CLIP_REACH + CLIP_LOBE)
-            sol_x = c["x"]
-            sol_y = pd - c["y"]
+            name = pre + (h["name"] or M.GEO_NAMES[h["geo"]])
+            meta = {"surface": s, "holder": h["id"], "cat": h["cat"]}
+            plan = sd.split_plan(h)
+            zb = z_h + (M.GF_BASE if gf else 0.0)
+            if plan and (plan["xs"] or plan["ys"]):
+                # too big for the bed: one part per piece, each placed where it sits in the holder
+                n = plan["n"]
+                cache = {}
+
+                def pieces(h=dict(h), sk=sockets, pk=pockets, ft=feet, plan=plan, cache=cache, sd=sd):
+                    if "p" not in cache:
+                        cache["p"] = split_holder(sd, h, holder_solid(sd, h, sk, pk, ft), plan)
+                    return cache["p"]
+                for k in range(n):
+                    add(_key(key, "piece", k, plan), "%s, piece %d of %d [%s]" % (name, k + 1, n, sd.piece_id(h, k)), "holder",
+                        (lambda k=k, pieces=pieces, d=dm["d"]: _piece_world(pieces()[0], k, d)),
+                        (sx + h["x"], sy + pd - h["y"] - dm["d"], z_h), dict(meta, piece=k))
+                for x, y, v in seam_clip_spots(sd, h, plan):
+                    add(_key("clip", v), pre + "Clip", "clip",
+                        (lambda v=v: to_world(prism(dogbone(0, 0, v), 0, CLIP_H), 0)),
+                        (sx + h["x"] + x, sy + pd - (h["y"] + y), zb + h["h"] - CLIP_POCKET), {"surface": s, "clip": True})
+                continue
+            add(key, name, "holder",
+                (lambda h=dict(h), sk=sockets, pk=pockets, ft=feet, d=dm["d"], sd=sd:
+                 to_world(holder_solid(sd, h, sk, pk, ft), d)),
+                (sx + h["x"], sy + pd - h["y"] - dm["d"], z_h), meta)
+            if P.get("labelStyle") == "inlay" and (h.get("label") or dm["g"].get("marks")):
+                add(_key(key, "inlay"), name + " (label inlay)", "inlay",
+                    (lambda h=dict(h), d=dm["d"], sd=sd: to_world(inlay_solid(sd, h), d)),
+                    (sx + h["x"], sy + pd - h["y"] - dm["d"], z_h), dict(meta, pair=key))
+        # clips sit in pockets at the top of their holders, at the lower of the two tops
+        zb = z_h + (M.GF_BASE if gf else 0.0)
+        hs = {h["id"]: h for h in holders}
+        for c in sd.clips(s):
+            top = min(hs[c["a"]]["h"], hs[c["b"]]["h"])
             add(_key("clip", c["v"]), pre + "Clip", "clip",
                 (lambda v=c["v"]: to_world(prism(dogbone(0, 0, v), 0, CLIP_H), 0)),
-                (sol_x, sol_y, None), {"surface": s, "clip": True, "z": None})
+                (sx + c["x"], sy + pd - c["y"], zb + top - CLIP_POCKET), {"surface": s, "clip": True})
         if s == "floor":
-            for x, y in leg_points(doc):
+            for x, y in leg_points(sd):
                 add(_key("leg", riser, P["grid"]), "Riser leg", "leg", (lambda r=riser: leg_solid(doc, r)),
-                    (x, pd - y, 0.0), {"surface": s})
-    # clips sit in pockets at the top of their holders; place them at the lower of the two tops
-    for p in parts.values():
-        if p["kind"] == "clip":
-            s = p["meta"]["surface"]
-            if doc.gf_on():
-                zb = M.GF_BASE
-            else:
-                riser = P["riser"] if s == "floor" and P["mount"] != "loose" else 0.0
-                zb = riser + (0.0 if P["mount"] == "loose" else P["t"])
-            fixed = []
-            hs = {h["id"]: h for h in doc.holders(s)}
-            cl = [c for c in doc.clips(s) if _key("clip", c["v"]) == p["key"]]
-            for (x, y, _z), c in zip(p["instances"], cl):
-                top = min(hs[c["a"]]["h"], hs[c["b"]]["h"])
-                fixed.append((x, y, zb + top - CLIP_POCKET))
-            p["instances"] = fixed
+                    (sx + x, sy + pd - y, 0.0), {"surface": s})
     return [parts[k] for k in order]
+
+
+def _piece_world(pieces, k, d):
+    if k >= len(pieces):
+        return None
+    return to_world(pieces[k][0], d)
 
 
 def _tile_world(tiles, k, pd):

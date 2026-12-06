@@ -116,6 +116,14 @@ class Inspector(QWidget):
     def doc(self):
         return self.host.doc
 
+    def _set_bed(self, k, v):
+        """The printer bed is one for the whole project: the app window passes it on to every container."""
+        d = self.doc.d
+        self.host.mutate(lambda: d["bed"].update({k: v}))
+        app = getattr(self.host, "host", None)
+        if app is not None and hasattr(app, "set_printer_bed"):
+            app.set_printer_bed(d["bed"])
+
     def _len(self, sec, label, mm, fn, ph=None, unit=None, integer=False):
         e = LenEdit(self.doc, mm, ph, unit=unit, integer=integer)
 
@@ -687,10 +695,11 @@ class Inspector(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         for kk in ("x", "y"):
             le = LenEdit(doc, d["bed"][kk])
-            le.committed.connect(lambda v, kk=kk: v not in (None, "bad") and self.host.mutate(lambda: d["bed"].update({kk: v})))
+            le.committed.connect(lambda v, kk=kk: v not in (None, "bad") and self._set_bed(kk, v))
             h.addWidget(le)
         sec.add("Bed size", row)
-        sec.note("Used to split baseplates and trays into tiles, and to warn when a bin is bigger than your bed.")
+        sec.note("Used to split baseplates and trays into tiles, and to warn when a bin is bigger than your bed. "
+                 "Every container in the project uses the same printer bed.")
         self.lay.addWidget(sec)
 
         P = doc.plate_rect()

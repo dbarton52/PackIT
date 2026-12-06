@@ -21,6 +21,7 @@ PLATE_GAP = 0.5       # gap between holders sized to the peg grid
 CLIP_GAP = 1.2        # holders closer than this get clips
 CLIP_MIN = 18.0       # shortest shared edge that gets a clip
 BED_MARGIN = 4.0      # room left on the print bed around a part
+DOVE_DEPTH = 6.5      # how far a tile's dovetail tab reaches past its seam (solids.DOVE depth + clearance)
 TRAY_RIM = 3.0        # wall round the edge of a lift-out tray
 TRAY_LEG = 14.0       # square post a tray stands on
 TRAY_DEFAULTS = {"name": "Tray", "z": 100.0, "rim": 15.0, "handles": True, "legs": True}
@@ -1559,12 +1560,23 @@ class Doc:
         plate size. Gridfinity plates are cut between cells."""
         pw, pd = self.plate_size()
         bed = self.plate["bed"]
-        k = 4 + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
+        k = BED_MARGIN + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
+        if self.plate.get("joint") == "dovetail" and not self.gf_on():
+            k += DOVE_DEPTH       # a tile's dovetail tabs reach into its neighbour, past the seam
         if self.gf_on():
             return (self._seams(self.gf_axis(pw), pw, bed["x"] - k), self._seams(self.gf_axis(pd), pd, bed["y"] - k))
         nx = max(1, math.ceil(pw / (bed["x"] - k)))
         ny = max(1, math.ceil(pd / (bed["y"] - k)))
         return [pw * i / nx for i in range(nx + 1)], [pd * j / ny for j in range(ny + 1)]
+
+    def largest_tile(self):
+        """Width and depth of the biggest plate tile, dovetail tabs and a tray's rim included."""
+        xs, ys = self.tile_seams()
+        extra = (DOVE_DEPTH if self.plate.get("joint") == "dovetail" and not self.gf_on() else 0.0)
+        rim = 2 * TRAY_RIM if self.is_tray() else 0.0
+        w = max(b - a for a, b in zip(xs, xs[1:])) + (extra if len(xs) > 2 else 0.0)
+        d = max(b - a for a, b in zip(ys, ys[1:])) + (extra if len(ys) > 2 else 0.0)
+        return w + (rim if len(xs) <= 2 else rim / 2), d + (rim if len(ys) <= 2 else rim / 2)
 
     def tile_count(self):
         nx, ny, _, _ = self.tiles()

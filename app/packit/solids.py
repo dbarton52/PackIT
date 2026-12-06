@@ -896,7 +896,6 @@ def _tile_solids(doc, surface):
                         tabs_own.setdefault((i, j - 1), []).append(prism(_dove_cs(sx, sy, False), -1, top))
                         tabs_into.setdefault((i, j), []).append(prism(_dove_cs(sx, sy, False, DOVE_CLEAR), -1, top))
     out = []
-    n = 0
     for j in range(ny):
         for i in range(nx):
             x0 = -big if i == 0 else xs[i]
@@ -909,12 +908,12 @@ def _tile_solids(doc, surface):
             if cut is not None:
                 region = region - cut
             piece = whole ^ region
+            n = j * nx + i          # the tile's place in the grid, the same number the plan and part names use
             if piece.is_empty() or piece.volume() < 1:
                 continue
             if doc.plate.get("partIds", True) and nx * ny > 1:
                 piece = engrave_id(piece, doc.tile_id(surface, n))
-            n += 1
-            out.append(("Tile %d" % n, piece, (xs[i], ys[j])))
+            out.append(("Tile %d" % (n + 1), piece, (xs[i], ys[j])))
     return out
 
 
@@ -1072,9 +1071,8 @@ def _piece_world(pieces, k, d):
 
 
 def _tile_world(tiles, k, pd):
-    if k >= len(tiles):
-        return None
-    return to_world(tiles[k][1], pd)
+    t = next((t for t in tiles if t[0] == "Tile %d" % (k + 1)), None)
+    return None if t is None else to_world(t[1], pd)
 
 
 # ------------------------------------------------------------------ mesh access

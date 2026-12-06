@@ -458,10 +458,20 @@ class MainWindow(QMainWindow):
             else:
                 # the insert workspace stays ready behind the drawer, on the first insert or an empty one
                 self.doc = next((b["doc"] for b in self.boxes if b["kind"] == "insert"), None) or M.Doc()
+        bed = self.printer_bed()
+        if bed is None and not switching and self.boxes:
+            # no printer saved yet: if the containers disagree, the smallest bed is the safe one for all of them
+            beds = [(self._entry_doc(b).d["bed"] if b["kind"] == "bins" else self._entry_doc(b).plate["bed"])
+                    for b in self.boxes]
+            bed = {"x": min(b["x"] for b in beds), "y": min(b["y"] for b in beds)}
+        changed = self.set_printer_bed(bed, quiet=True) if (bed and not switching) else 0
         self.sel = None
         self.foot = False
         self.acts["foot"].setChecked(False)
-        self.dirty = dirty
+        self.dirty = dirty or bool(changed)
+        if changed:
+            self.say("Using your %s × %s printer bed for every container (set it in Box settings)." % (
+                M.to_units(self.doc.d, bed["x"]), M.with_unit(self.doc.d, bed["y"])))
         for le in self.dfields.values():
             le.doc = self.doc
         self.units.set(self.doc.d["units"])
@@ -656,6 +666,37 @@ class MainWindow(QMainWindow):
     # (each in its own BinsWindow page). self.doc is always an insert: the current one, or the last one shown.
     CONTAINER_ACTS = ("addbox", "dupbox", "renamebox", "delbox", "nextbox")
 
+    # -- one printer for the whole project, remembered between projects
+    def printer_bed(self):
+        """The printer bed saved in the app's settings: {"x","y"} in mm, or None before one was ever set."""
+        try:
+            b = json.loads(self.settings.value("printer/bed", "") or "null")
+            return {"x": float(b["x"]), "y": float(b["y"])} if b else None
+        except (ValueError, TypeError, KeyError):
+            return None
+
+    def set_printer_bed(self, bed, quiet=False):
+        """Use this bed for every container in the project (tool box inserts and drawers of bins alike), and
+        remember it for new containers and projects. Returns how many containers changed."""
+        bed = {"x": round(float(bed["x"]), 2), "y": round(float(bed["y"]), 2)}
+        self.settings.setValue("printer/bed", json.dumps(bed))
+        n = 0
+        for b in getattr(self, "boxes", []):
+            d = self._entry_doc(b)
+            cur = d.d["bed"] if b["kind"] == "bins" else d.plate["bed"]
+            if abs(cur["x"] - bed["x"]) > .01 or abs(cur["y"] - bed["y"]) > .01:
+                if b["kind"] == "bins":
+                    d.d["bed"] = dict(bed)
+                else:
+                    d.plate["bed"] = dict(bed)
+                n += 1
+        if n:
+            self.dirty = True
+            if not quiet:
+                self.say("Printer bed set to %s × %s for every container." % (
+                    M.to_units(self.doc.d, bed["x"]), M.with_unit(self.doc.d, bed["y"])))
+        return n
+
     def _entry_doc(self, b):
         return b["win"].doc if b["kind"] == "bins" else b["doc"]
 
@@ -821,6 +862,12 @@ class MainWindow(QMainWindow):
                 d.d["plate"], d.d["units"] = copy.deepcopy(self.doc.d["plate"]), units
                 d.d["custom"] = copy.deepcopy(self.doc.d["custom"])
             d.d["name"] = name
+        bed = self.printer_bed() or copy.deepcopy(self.current_doc().d["bed"] if self._is_bins_now()
+                                                  else self.doc.plate["bed"])
+        if kind == "bins":
+            d.d["bed"] = dict(bed)
+        else:
+            d.plate["bed"] = dict(bed)
         if kind == "bins":
             self.boxes.append({"kind": "bins", "win": self._bins_window(d)})
         else:
@@ -1426,6 +1473,7 @@ class MainWindow(QMainWindow):
             dlg = BoxDialog(self, doc, self.settings)
             if dlg.exec():
                 self.mutate(lambda: dlg.apply_to(doc))
+                self.set_printer_bed(doc.plate["bed"], quiet=True)
                 self.plate.fit()
                 self.view3d._framed = None
                 self.say("Box settings applied.")

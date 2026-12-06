@@ -228,6 +228,9 @@ class Inspector(QWidget):
         if P["mount"] != "loose":
             nx, ny, _, _ = doc.tiles()
             rows.append(("Tiles", "%d on a %s × %s bed" % (nx * ny, M.to_units(d, P["bed"]["x"]), u(P["bed"]["y"]))))
+            if nx * ny > 1:
+                tw, td = doc.largest_tile()
+                rows.append(("Largest tile", "about %s × %s" % (M.to_units(d, tw), u(td))))
         if not lid and P["riser"] and P["mount"] not in ("loose", "gridfinity"):
             rows.append(("Raised on legs", u(P["riser"])))
         hs = doc.holders()

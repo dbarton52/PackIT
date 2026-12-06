@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1
+
+- **Unprintable edge.** Many printers can't print right up to the edge of the bed. Box settings (and a drawer's Printer section) now have **Unprintable edge** next to the bed size: the strip around the outside, on each side, that parts must stay off. A 256 × 256 mm bed that prints parts up to 245 mm has about 5.5 mm. Plate tiles, split holders, drawer trays and the export size check all use the printable area, and Box settings shows it ("Parts fit in 245 × 245 mm").
+
 ## 2.2.0
 
 - **Plate tiles always fit your printer.** The printer bed is now one setting for the whole project and is remembered between projects: set it in **Box settings** (or a drawer's **Printer** section) and every container uses it. Before, each container kept its own bed size and new drawers started at 256 × 256 mm, so a project could be split for the wrong printer. When you open a project, PackIT uses your saved printer bed; the first time, it picks the smallest bed in the project.

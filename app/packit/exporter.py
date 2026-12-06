@@ -49,7 +49,8 @@ def safe_name(s):
 
 def too_big(bed, built, skip_kinds=()):
     """Parts that don't fit the print bed, either way round: [(part, width, depth)]. built is [(part, (verts, faces))]."""
-    bx, by = float(bed["x"]), float(bed["y"])
+    u = M.usable_bed(bed)
+    bx, by = u["x"], u["y"]
     out = []
     for p, (v, f) in built:
         if p["kind"] in skip_kinds or not len(v):
@@ -64,8 +65,9 @@ def too_big(bed, built, skip_kinds=()):
 def bed_warnings(bed, built, units="mm", skip_kinds=()):
     out = []
     for p, w, d in too_big(bed, built, skip_kinds):
-        out.append("%s is %.1f × %.1f mm and won't fit your %.0f × %.0f mm print bed." % (
-            p["name"], w, d, float(bed["x"]), float(bed["y"])))
+        u = M.usable_bed(bed)
+        out.append("%s is %.1f × %.1f mm and won't fit the %.0f × %.0f mm printable area of your bed." % (
+            p["name"], w, d, u["x"], u["y"]))
     return out
 
 

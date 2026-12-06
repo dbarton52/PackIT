@@ -84,12 +84,12 @@ def test_one_printer_bed_for_every_container(monkeypatch):
     monkeypatch.setattr(NewContainerDialog, "ask", staticmethod(lambda *a, **k: ("Box 3", "insert")))
     w.command("addbox")
     beds = [(b["win"].doc.d["bed"] if b["kind"] == "bins" else b["doc"].plate["bed"]) for b in w.boxes]
-    assert all(b == {"x": 220.0, "y": 220.0} for b in beds), beds
+    assert all((b["x"], b["y"]) == (220.0, 220.0) for b in beds), beds
     # changing it anywhere changes it everywhere, and it's remembered for the next project
     w.set_printer_bed({"x": 250, "y": 250})
     beds = [(b["win"].doc.d["bed"] if b["kind"] == "bins" else b["doc"].plate["bed"]) for b in w.boxes]
-    assert all(b == {"x": 250.0, "y": 250.0} for b in beds)
-    assert w.printer_bed() == {"x": 250.0, "y": 250.0}
+    assert all((b["x"], b["y"]) == (250.0, 250.0) for b in beds)
+    assert w.printer_bed() == {"x": 250.0, "y": 250.0, "edge": 0.0}
     w.dirty = False
     w.close()
     w2 = MainWindow(None)
@@ -97,6 +97,25 @@ def test_one_printer_bed_for_every_container(monkeypatch):
     d.plate["bed"] = {"x": 300.0, "y": 300.0}
     w2.doc = d
     w2._after_load(False)
-    assert w2.doc.plate["bed"] == {"x": 250.0, "y": 250.0}
+    assert (w2.doc.plate["bed"]["x"], w2.doc.plate["bed"]["y"]) == (250.0, 250.0)
     w2.dirty = False
     w2.close()
+
+
+@pytest.mark.parametrize("W,D,side", [(320, 250, "start"), (500, 320, "end"), (600, 450, "split")])
+def test_unprintable_edge_keeps_tiles_inside_it(W, D, side):
+    from packit import model as M, solids as S
+    doc = _doc(W, D, "gridfinity", (256, 256), side)
+    doc.plate["bed"]["edge"] = 5.5           # a 256 mm bed that prints parts up to 245 mm
+    doc.resnap()
+    for _, sol, _ in S.tile_solids(doc, "floor"):
+        b = sol.bounding_box()
+        assert b[3] - b[0] <= 245 - M.BED_MARGIN + .01 and b[4] - b[1] <= 245 - M.BED_MARGIN + .01
+
+
+def test_too_big_uses_the_printable_area():
+    from packit import exporter as X
+    v = np.array([[0, 0, 0], [250, 200, 5]], np.float32)
+    built = [({"name": "Plate tile 1", "kind": "plate"}, (v, np.zeros((0, 3), np.uint32)))]
+    assert not X.too_big({"x": 256, "y": 256}, built)
+    assert X.too_big({"x": 256, "y": 256, "edge": 5.5}, built)

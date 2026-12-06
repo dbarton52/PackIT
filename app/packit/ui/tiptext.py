@@ -113,8 +113,13 @@ TABLE = {
     "Loose, no plate": "Print the holders on their own to sit loose in the box, with no base plate",
     "Round holder sizes up to whole peg squares": "Make every holder a whole number of peg squares, so holders "
                                                   "line up neatly side by side",
-    "Bed width": "The usable width of your printer's bed. Plates and holders bigger than this are split." + _LEN,
-    "Bed depth": "The usable depth of your printer's bed. Plates and holders bigger than this are split." + _LEN,
+    "Bed width": "Your printer's bed width, as the printer's specs give it. Plates and holders bigger than the "
+                 "printable part are split." + _LEN,
+    "Bed depth": "Your printer's bed depth, as the printer's specs give it. Plates and holders bigger than the "
+                 "printable part are split." + _LEN,
+    "Unprintable edge": "How much of the bed's outside edge the printer can't print on, each side. A 256 mm bed "
+                        "that prints parts up to 245 mm has about 5.5 mm. Leave 0 if the printer can use the "
+                        "whole bed." + _LEN,
     "Tile joints": "How plate tiles join: dovetails lock them together, or butt joints sit side by side",
     "Apply": "Use these settings",
     "Cancel": "Close without changing anything",

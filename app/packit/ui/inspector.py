@@ -227,7 +227,9 @@ class Inspector(QWidget):
             rows.append(("Clips", "%d joining touching holders" % len(doc.clips())))
         if P["mount"] != "loose":
             nx, ny, _, _ = doc.tiles()
-            rows.append(("Tiles", "%d on a %s × %s bed" % (nx * ny, M.to_units(d, P["bed"]["x"]), u(P["bed"]["y"]))))
+            ub = M.usable_bed(P["bed"])
+            rows.append(("Tiles", "%d, each within %s × %s" % (nx * ny, M.to_units(d, ub["x"] - M.BED_MARGIN),
+                                                                u(ub["y"] - M.BED_MARGIN))))
             if nx * ny > 1:
                 tw, td = doc.largest_tile()
                 rows.append(("Largest tile", "about %s × %s" % (M.to_units(d, tw), u(td))))
@@ -315,7 +317,8 @@ class Inspector(QWidget):
 
         sp = doc.split_plan(h)
         if sp is not None:
-            bed = "%s × %s" % (M.to_units(d, P["bed"]["x"]), M.with_unit(d, P["bed"]["y"]))
+            ub = M.usable_bed(P["bed"])
+            bed = "%s × %s" % (M.to_units(d, ub["x"]), M.with_unit(d, ub["y"]))
             if sp["ok"]:
                 lay.addWidget(self._note("Bigger than your %s print bed, so it prints in <b>%d pieces</b> cut along "
                                          "the dashed lines.%s" % (bed, sp["n"], " Clips across each cut hold them "

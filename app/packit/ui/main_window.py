@@ -463,7 +463,9 @@ class MainWindow(QMainWindow):
             # no printer saved yet: if the containers disagree, the smallest bed is the safe one for all of them
             beds = [(self._entry_doc(b).d["bed"] if b["kind"] == "bins" else self._entry_doc(b).plate["bed"])
                     for b in self.boxes]
-            bed = {"x": min(b["x"] for b in beds), "y": min(b["y"] for b in beds)}
+            u = [M.usable_bed(b) for b in beds]
+            k = min(range(len(beds)), key=lambda i: u[i]["x"] * u[i]["y"])
+            bed = dict(beds[k])
         changed = self.set_printer_bed(bed, quiet=True) if (bed and not switching) else 0
         self.sel = None
         self.foot = False
@@ -671,20 +673,21 @@ class MainWindow(QMainWindow):
         """The printer bed saved in the app's settings: {"x","y"} in mm, or None before one was ever set."""
         try:
             b = json.loads(self.settings.value("printer/bed", "") or "null")
-            return {"x": float(b["x"]), "y": float(b["y"])} if b else None
+            return {"x": float(b["x"]), "y": float(b["y"]), "edge": float(b.get("edge") or 0.0)} if b else None
         except (ValueError, TypeError, KeyError):
             return None
 
     def set_printer_bed(self, bed, quiet=False):
         """Use this bed for every container in the project (tool box inserts and drawers of bins alike), and
         remember it for new containers and projects. Returns how many containers changed."""
-        bed = {"x": round(float(bed["x"]), 2), "y": round(float(bed["y"]), 2)}
+        bed = {"x": round(float(bed["x"]), 2), "y": round(float(bed["y"]), 2),
+               "edge": round(float(bed.get("edge") or 0.0), 2)}
         self.settings.setValue("printer/bed", json.dumps(bed))
         n = 0
         for b in getattr(self, "boxes", []):
             d = self._entry_doc(b)
             cur = d.d["bed"] if b["kind"] == "bins" else d.plate["bed"]
-            if abs(cur["x"] - bed["x"]) > .01 or abs(cur["y"] - bed["y"]) > .01:
+            if any(abs(float(cur.get(k) or 0.0) - bed[k]) > .01 for k in ("x", "y", "edge")):
                 if b["kind"] == "bins":
                     d.d["bed"] = dict(bed)
                 else:

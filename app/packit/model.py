@@ -21,6 +21,12 @@ PLATE_GAP = 0.5       # gap between holders sized to the peg grid
 CLIP_GAP = 1.2        # holders closer than this get clips
 CLIP_MIN = 18.0       # shortest shared edge that gets a clip
 BED_MARGIN = 4.0      # room left on the print bed around a part
+def usable_bed(bed):
+    """The part of the print bed a part may cover: the bed less its unprintable edge ("edge", each side)."""
+    e = float(bed.get("edge") or 0.0)
+    return {"x": float(bed["x"]) - 2 * e, "y": float(bed["y"]) - 2 * e}
+
+
 DOVE_DEPTH = 6.5      # how far a tile's dovetail tab reaches past its seam (solids.DOVE depth + clearance)
 TRAY_RIM = 3.0        # wall round the edge of a lift-out tray
 TRAY_LEG = 14.0       # square post a tray stands on
@@ -1425,7 +1431,7 @@ class Doc:
 
     # -- print bed: holders bigger than the bed are split into pieces
     def bed_room(self):
-        b = self.plate["bed"]
+        b = usable_bed(self.plate["bed"])
         return b["x"] - BED_MARGIN, b["y"] - BED_MARGIN
 
     def fits_bed(self, w, d):
@@ -1559,7 +1565,7 @@ class Doc:
         """Where the plate is cut into print-bed-sized tiles: (x cuts, y cuts), each from 0 to the
         plate size. Gridfinity plates are cut between cells."""
         pw, pd = self.plate_size()
-        bed = self.plate["bed"]
+        bed = usable_bed(self.plate["bed"])
         k = BED_MARGIN + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
         if self.plate.get("joint") == "dovetail" and not self.gf_on():
             k += DOVE_DEPTH       # a tile's dovetail tabs reach into its neighbour, past the seam

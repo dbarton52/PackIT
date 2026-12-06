@@ -7,6 +7,7 @@ that doesn't fit is shown in red and the drop is refused. In footprint mode the
 box outline gets corner handles instead: drag a corner, double-click an edge to
 add one, Delete removes the selected corner, Shift keeps an edge square."""
 
+import copy
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -42,9 +43,10 @@ def holder_fill(h):
     return QColor(CAT_COLORS.get(h.get("cat"), CAT_COLORS["custom"]))
 
 
-def paint_holder(p, h, dm, alpha=1.0):
+def paint_holder(p, h, dm, alpha=1.0, foot=None):
     """Draw a holder in its own millimetre frame (painter already moved to its corner
-    and scaled to mm). dm is Doc.dims(h) or the same dict built without grid rounding."""
+    and scaled to mm). dm is Doc.dims(h) or the same dict built without grid rounding.
+    foot is a stretched Gridfinity bin's outline (Doc.gf_footprint) when it isn't a plain rectangle."""
     g, uw, ud, ox, oy = dm["g"], dm["uw"], dm["ud"], dm["ox"], dm["oy"]
     p.save()
     if h.get("rot", 0) % 180:
@@ -84,7 +86,16 @@ def paint_holder(p, h, dm, alpha=1.0):
         return
     p.setPen(edge)
     p.setBrush(fill)
-    p.drawRoundedRect(QRectF(0, 0, uw, ud), 3 if h["geo"] in ("cup", "gfbin") else 4, 3 if h["geo"] in ("cup", "gfbin") else 4)
+    if foot:
+        fp = QPainterPath()
+        fp.setFillRule(Qt.WindingFill)
+        for poly in foot:
+            fp.addPolygon(QPolygonF([QPointF(a, b) for a, b in poly] + [QPointF(*poly[0])]))
+        p.drawPath(fp)
+        p.setClipPath(fp)
+    else:
+        p.drawRoundedRect(QRectF(0, 0, uw, ud), 3 if h["geo"] in ("cup", "gfbin") else 4,
+                          3 if h["geo"] in ("cup", "gfbin") else 4)
     if h["geo"] == "block":
         p.setPen(_pen("#8d979c", 0.8))
         k = 8.0
@@ -335,7 +346,7 @@ class PlanView(QWidget):
             p.setTransform(T)
             p.translate(x, y)
             p.setOpacity(0.35 if (foot or h["id"] == moving) else 1.0)
-            paint_holder(p, h, dm)
+            paint_holder(p, h, dm, foot=doc.gf_footprint(h))
             sp = doc.split_plan(h)
             if sp is not None:
                 # seams where a holder too big for the print bed is cut into pieces
@@ -360,6 +371,8 @@ class PlanView(QWidget):
                 p.drawRoundedRect(QRectF(-m, -m, w + 2 * m, d + 2 * m), 5, 5)
                 if doc.grid_on():
                     self._sockets(p, h, x, y, w, d, s)
+                if doc.stretchable(h):
+                    self._edge_handles(p, w, d, s)
             p.restore()
             r = self.screen_rect(x, y, w, d)
             if not foot:
@@ -393,6 +406,34 @@ class PlanView(QWidget):
         if foot:
             self._foot_editor(p, s)
         p.end()
+
+    def _edge_handles(self, p, w, d, s):
+        """Grab bars in the middle of each wall of a selected Gridfinity bin: drag one to stretch the bin."""
+        a, b = 8.0 / s, 30.0 / s
+        p.setPen(_pen(C["select"], 2.0 / s))
+        p.setBrush(QColor("#ffffff"))
+        for cx, cy, hw, hd in ((0, d / 2, a, b), (w, d / 2, a, b), (w / 2, 0, b, a), (w / 2, d, b, a)):
+            p.drawRoundedRect(QRectF(cx - hw / 2, cy - hd / 2, hw, hd), a / 2, a / 2)
+
+    def _bin_edge_at(self, pos):
+        """Which wall of the selected Gridfinity bin is under the pointer: "L", "R", "T", "B" or None."""
+        doc = self.doc
+        h = doc.find(self.host.sel) if self.host.sel is not None else None
+        if h is None or not doc.stretchable(h):
+            return None
+        x, y, w, d = doc.rect(h)
+        a, b = self.to_screen(x, y), self.to_screen(x + w, y + d)
+        px, py = pos.x(), pos.y()
+        t = 7.0
+        within_y = a.y() - t <= py <= b.y() + t
+        within_x = a.x() - t <= px <= b.x() + t
+        hits = []
+        if within_y:
+            hits += [(abs(px - a.x()), "L"), (abs(px - b.x()), "R")]
+        if within_x:
+            hits += [(abs(py - a.y()), "T"), (abs(py - b.y()), "B")]
+        hits = [hv for hv in hits if hv[0] <= t]
+        return min(hits)[1] if hits else None
 
     def _sockets(self, p, h, x, y, w, d, s):
         """Dashed circles at the outer pegs a selected holder drops onto."""
@@ -658,6 +699,12 @@ class PlanView(QWidget):
                              "pts": doc.edit_points()}
             self.update()
             return
+        side = self._bin_edge_at(pos)
+        if side:
+            h = doc.find(self.host.sel)
+            self.drag = {"src": "edge", "id": h["id"], "side": side, "before": doc.snapshot(), "moved": False,
+                         "name": h["name"], "r": doc.rect(h), "ok": True}
+            return
         h = self.holder_at(pos)
         if h is None:
             self.host.select(None)
@@ -712,13 +759,19 @@ class PlanView(QWidget):
                 else:
                     self.setCursor(Qt.ArrowCursor)
             else:
-                self.setCursor(Qt.SizeAllCursor if self.holder_at(pos) is not None else Qt.ArrowCursor)
+                side = self._bin_edge_at(pos)
+                if side:
+                    self.setCursor(Qt.SizeHorCursor if side in ("L", "R") else Qt.SizeVerCursor)
+                else:
+                    self.setCursor(Qt.SizeAllCursor if self.holder_at(pos) is not None else Qt.ArrowCursor)
             return
         if d["src"] == "move":
             if not d["moved"] and (pos - d["press"]).manhattanLength() < 4:
                 return
             d["moved"] = True
             self._place_move(pos)
+        elif d["src"] == "edge":
+            self._edge_move(x, y)
         elif d["src"] == "corner":
             doc = self.doc
             c = doc.plate["clr"]
@@ -739,6 +792,23 @@ class PlanView(QWidget):
                              (i + 1, M.with_unit(doc.d, bx), M.with_unit(doc.d, by)), False)
             self.update()
 
+    def _edge_move(self, x, y):
+        """Live preview of a stretched bin: the dragged wall snaps to the nearest cell line."""
+        doc, d = self.doc, self.drag
+        doc.d = copy.deepcopy(d["before"])
+        h = doc.find(d["id"])
+        r = doc.gf_stretch(h, d["side"], x if d["side"] in ("L", "R") else y)
+        if r != d["r"]:
+            d["moved"] = True
+        d["r"] = r
+        doc.set_bin_rect(h, r)
+        d["ok"] = doc.fits(h)
+        n = len(doc.gf_cover(r))
+        self.status.emit("%s: %s × %s over %d cell%s.%s" % (
+            d["name"], M.with_unit(doc.d, r[2]), M.with_unit(doc.d, r[3]), n, "" if n == 1 else "s",
+            "" if d["ok"] else " It won't fit there."), not d["ok"])
+        self.update()
+
     def mouseReleaseEvent(self, e):
         if self._panning:
             self._panning = None
@@ -757,6 +827,17 @@ class PlanView(QWidget):
             hid, nx, ny = d["id"], g["x"], g["y"]
             self.host.mutate(lambda: doc.find(hid).update(x=nx, y=ny))
             self.status.emit("Moved %s." % d["h"]["name"], False)
+        elif d["src"] == "edge":
+            doc.d = d["before"]
+            if not d["moved"]:
+                return
+            if not d["ok"]:
+                self.status.emit("%s won't stretch there, so it kept its size." % d["name"], True)
+                return
+            hid, r = d["id"], d["r"]
+            self.host.mutate(lambda: doc.set_bin_rect(doc.find(hid), r))
+            self.status.emit("Stretched %s to %s × %s." % (d["name"], M.with_unit(doc.d, r[2]),
+                                                           M.with_unit(doc.d, r[3])), False)
         elif d["src"] == "corner" and d["moved"]:
             pts = d["pts"]
             doc.d = d["before"]
@@ -798,7 +879,7 @@ class PlanView(QWidget):
         k = e.key()
         if k == Qt.Key_Escape:
             if self.drag:
-                if self.drag.get("src") == "corner":
+                if self.drag.get("src") in ("corner", "edge"):
                     doc.d = self.drag["before"]
                 self.drag = None
                 self.update()

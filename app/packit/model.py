@@ -21,6 +21,7 @@ PLATE_GAP = 0.5       # gap between holders sized to the peg grid
 CLIP_GAP = 1.2        # holders closer than this get clips
 CLIP_MIN = 18.0       # shortest shared edge that gets a clip
 BED_MARGIN = 4.0      # room left on the print bed around a part
+DOVE_DEPTH = 6.5      # how far a tile's dovetail tab reaches past its seam (solids.DOVE depth + clearance)
 TRAY_RIM = 3.0        # wall round the edge of a lift-out tray
 TRAY_LEG = 14.0       # square post a tray stands on
 TRAY_DEFAULTS = {"name": "Tray", "z": 100.0, "rim": 15.0, "handles": True, "legs": True}
@@ -154,6 +155,22 @@ LIBRARY = [
 ]
 
 
+WALL = 1.6                 # default wall of cups and Gridfinity bins
+DIV_SHAPES = [("straight", "Straight"), ("notch", "Finger notch in the middle"), ("slope", "Sloped down to the front")]
+
+
+def bin_walls(p):
+    """(outer wall, divider) thickness of a cup or Gridfinity bin."""
+    wall = max(0.8, min(5.0, float(p.get("wall") or WALL)))
+    dt = p.get("divT")
+    return wall, max(0.8, min(5.0, float(dt))) if dt else wall
+
+
+def gf_size(n):
+    """Outside size of a Gridfinity bin n cells across."""
+    return round(max(1, int(n)) * GF - GF_GAP, 2)
+
+
 def gf_height(p):
     """Height above the feet of a Gridfinity bin of p["hu"] units (plus the stacking lip)."""
     return round(max(1, int(p.get("hu", 3))) * GF_UNIT - GF_BASE + (GF_LIP if p.get("lip", True) else 0.0), 2)
@@ -174,7 +191,7 @@ PSPEC = {
               ("angle", "Tilt", "°", 0, 60, True)],
     "hex": [("cols", "Bits across", "", 1, 40, True), ("rows", "Rows", "", 1, 10, True),
             ("af", "Hex across flats", "mm", 4, 14, False), ("pitch", "Spacing", "mm", 7, 30, False)],
-    "gfbin": [("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
+    "gfbin": [],           # the Gridfinity bin designer's own settings (ui/gfdesign.py)
     "cup": [("w", "Width", "mm", 20, 600, False), ("d", "Depth", "mm", 20, 600, False),
             ("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
     "pocket": [("pw", "Pocket width", "mm", 20, 300, False), ("pd", "Pocket length", "mm", 20, 400, False),
@@ -269,13 +286,13 @@ def geom(g, p):
                 cuts.append({"t": "h", "x": E + R + i * p["pitch"], "y": E + p["af"] / 2 + j * p["pitch"], "R": R})
     elif g in ("cup", "gfbin"):
         w, d = p["w"], p["d"]
-        wall = 1.6
+        wall, dt = bin_walls(p)
         nx, ny = int(p["divX"]), int(p["divY"])
-        cw = (w - 2 * wall - (nx - 1) * wall) / nx
-        ch = (d - 2 * wall - (ny - 1) * wall) / ny
+        cw = (w - 2 * wall - (nx - 1) * dt) / nx
+        ch = (d - 2 * wall - (ny - 1) * dt) / ny
         for j in range(ny):
             for i in range(nx):
-                divs.append({"x": wall + i * (cw + wall), "y": wall + j * (ch + wall), "w": cw, "h": ch})
+                divs.append({"x": wall + i * (cw + dt), "y": wall + j * (ch + dt), "w": cw, "h": ch, "i": i, "j": j})
     elif g == "pocket":
         n = max(1, int(p.get("count", 1)))
         step = p["pw"] + 8
@@ -594,7 +611,7 @@ def new_holder(hid, key, x=0.0, y=0.0, lib_entry=None, **kw):
     L = lib_entry or LIB[key]
     h = {"id": hid, "key": L["key"], "geo": L["geo"], "cat": L["cat"], "name": L["name"],
          "p": copy.deepcopy(L["p"]), "h": float(L["h"]), "up": float(L["up"]), "x": float(x), "y": float(y),
-         "rot": 0, "label": "", "through": bool(L.get("through", False))}
+         "rot": 0, "label": L.get("label", ""), "through": bool(L.get("through", False))}
     for k, v in kw.items():
         if k == "p":
             h["p"].update(v)
@@ -1216,6 +1233,85 @@ class Doc:
             return {"w": d, "d": w, "uw": w, "ud": d, "ox": ox, "oy": oy, "g": g}
         return {"w": w, "d": d, "uw": w, "ud": d, "ox": ox, "oy": oy, "g": g}
 
+    # -- Gridfinity bins stretched over partial and trimmed cells
+    def stretchable(self, h):
+        """A Gridfinity bin whose edges can be dragged onto any cell line, partial cells included."""
+        return h.get("geo") == "gfbin" and self.gf_on()
+
+    def gf_footprint(self, h, x=None, y=None):
+        """Outline of a sized-to-fit Gridfinity bin in its own frame (y down), as polygons, when the cells under
+        it don't make a plain rectangle (a trimmed corner cell, say). None when it's a plain rectangle."""
+        if not self.stretchable(h) or not h["p"].get("fit") or h.get("rot", 0) % 180:
+            return None
+        x = h["x"] if x is None else x
+        y = h["y"] if y is None else y
+        w, d = float(h["p"]["w"]), float(h["p"]["d"])
+        key = json.dumps([round(x, 2), round(y, 2), round(w, 2), round(d, 2), self.box, self.plate["clr"],
+                          self.plate.get("gfSide"), self.surface, self.inset()], sort_keys=True)
+        cache = self.__dict__.setdefault("_foot_cache", {})
+        if key in cache:
+            return cache[key]
+        cells = self.gf_cover((x, y, w, d))
+        q = GF_GAP / 2
+        area = sum(c["w"] * c["d"] for c in cells)
+        if cells and abs(area - (w + 2 * q) * (d + 2 * q)) < 1.0:
+            out = None                       # the cells fill the rectangle: nothing to cut away
+        else:
+            import manifold3d as m3d
+            cs = m3d.CrossSection()
+            for c in cells:
+                cs = cs + m3d.CrossSection.square((c["w"] + 0.02, c["d"] + 0.02)).translate(
+                    (c["x"] - x - 0.01, c["y"] - y - 0.01))
+            cs = cs.offset(-q - 0.01, m3d.JoinType.Miter).offset(-GF_R, m3d.JoinType.Round, circular_segments=24) \
+                .offset(GF_R, m3d.JoinType.Round, circular_segments=24)
+            out = [[(round(px, 3), round(py, 3)) for px, py in poly] for poly in cs.to_polygons()] or None
+        if len(cache) > 200:
+            cache.clear()
+        cache[key] = out
+        return out
+
+    def gf_stretch(self, h, side, at):
+        """Where a bin's edge lands when dragged to `at` (mm along the plate): the side ("L", "R", "T" or "B")
+        snaps to the nearest cell line, keeping at least one cell. Returns the new rect (x, y, w, d)."""
+        x, y, w, d = self.rect(h)
+        q = GF_GAP / 2
+        xs, ys = self.gf_lines()
+        if side in ("L", "R"):
+            lo, hi = x - q, x + w + q
+            lines = xs
+        else:
+            lo, hi = y - q, y + d + q
+            lines = ys
+        if side in ("L", "T"):
+            opts = [v for v in lines if v < hi - GF_MIN + 0.01] or [lo]
+            lo = min(opts, key=lambda v: abs(v - at))
+        else:
+            opts = [v for v in lines if v > lo + GF_MIN - 0.01] or [hi]
+            hi = min(opts, key=lambda v: abs(v - at))
+        a, b = round(lo + q, 2), round(hi - lo - 2 * q, 2)
+        return (a, y, b, d) if side in ("L", "R") else (x, a, w, b)
+
+    def set_bin_rect(self, h, r):
+        """Size a Gridfinity bin to rect r. Whole 42 mm spans stay a plain bin; anything else becomes a
+        sized-to-fit bin that follows its cells, partial and trimmed ones included."""
+        x, y, w, d = r
+        p = h["p"]
+        if h.get("rot", 0) % 180:
+            h["rot"] = 0
+            p["divX"], p["divY"] = p.get("divY", 1), p.get("divX", 1)
+        whole = all(abs((v + GF_GAP) / GF - round((v + GF_GAP) / GF)) < 0.005 for v in (w, d))
+        h["x"], h["y"] = round(x, 2), round(y, 2)
+        p["w"], p["d"] = round(w, 2), round(d, 2)
+        if whole and not self.gf_footprint(dict(h, p=dict(p, fit=True))):
+            p.pop("fit", None)
+        else:
+            p["fit"] = True
+
+    def gf_lines(self):
+        """The cell lines a stretched bin's edges snap to: (xs, ys)."""
+        pw, pd = self.plate_size()
+        return self.gf_axis(pw), self.gf_axis(pd)
+
     def rect(self, h, x=None, y=None):
         dm = self.dims(h)
         return (h["x"] if x is None else x, h["y"] if y is None else y, dm["w"], dm["d"])
@@ -1266,15 +1362,26 @@ class Doc:
 
     def fits_at(self, r, ignore=None, surface=None):
         with self.on(surface):
+            me = next((o for o in self.holders() if o["id"] == ignore), None)
             if not self.inside(r):
-                return False
+                # a stretched Gridfinity bin follows its cells, so a trimmed corner cell doesn't stop it
+                if not (me is not None and self.stretchable(me) and me["p"].get("fit") and self._gf_ok(r)):
+                    return False
             if any(self.overlap(r, k) for k in self.keepouts()):
                 return False
-            me = next((o for o in self.holders() if o["id"] == ignore), None)
             if me is not None and not self.blocks(me):
                 return True
             return not any(o["id"] != ignore and self.blocks(o) and self.overlap(r, self.rect(o))
                            for o in self.holders())
+
+    def _gf_ok(self, r):
+        """A rectangle on the plate whose cells cover most of it (a stretched bin there is cut to its cells)."""
+        x, y, w, d = r
+        pw, pd = self.plate_size()
+        if x < -0.05 or y < -0.05 or x + w > pw + 0.05 or y + d > pd + 0.05:
+            return False
+        cells = self.gf_cover(r)
+        return bool(cells) and sum(c["w"] * c["d"] for c in cells) > 0.6 * w * d
 
     def blocks(self, h):
         """False for a floor bump low enough to hide in a recess under the plate: holders can sit over it."""
@@ -1453,12 +1560,23 @@ class Doc:
         plate size. Gridfinity plates are cut between cells."""
         pw, pd = self.plate_size()
         bed = self.plate["bed"]
-        k = 4 + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
+        k = BED_MARGIN + (2 * TRAY_RIM if self.is_tray() else 0)       # a tray's rim adds to its edge tiles
+        if self.plate.get("joint") == "dovetail" and not self.gf_on():
+            k += DOVE_DEPTH       # a tile's dovetail tabs reach into its neighbour, past the seam
         if self.gf_on():
             return (self._seams(self.gf_axis(pw), pw, bed["x"] - k), self._seams(self.gf_axis(pd), pd, bed["y"] - k))
         nx = max(1, math.ceil(pw / (bed["x"] - k)))
         ny = max(1, math.ceil(pd / (bed["y"] - k)))
         return [pw * i / nx for i in range(nx + 1)], [pd * j / ny for j in range(ny + 1)]
+
+    def largest_tile(self):
+        """Width and depth of the biggest plate tile, dovetail tabs and a tray's rim included."""
+        xs, ys = self.tile_seams()
+        extra = (DOVE_DEPTH if self.plate.get("joint") == "dovetail" and not self.gf_on() else 0.0)
+        rim = 2 * TRAY_RIM if self.is_tray() else 0.0
+        w = max(b - a for a, b in zip(xs, xs[1:])) + (extra if len(xs) > 2 else 0.0)
+        d = max(b - a for a, b in zip(ys, ys[1:])) + (extra if len(ys) > 2 else 0.0)
+        return w + (rim if len(xs) <= 2 else rim / 2), d + (rim if len(ys) <= 2 else rim / 2)
 
     def tile_count(self):
         nx, ny, _, _ = self.tiles()

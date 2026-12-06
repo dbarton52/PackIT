@@ -82,3 +82,28 @@ def test_export_project_writes_both_kinds(monkeypatch, tmp_path):
     assert any(n.endswith(".3mf") for n in names), names
     w.dirty = False
     w.close()
+
+
+def test_my_holders_never_land_in_a_drawer(monkeypatch, tmp_path):
+    """Reopening a project whose current container is a drawer of bins, with My holders saved, used to put
+    tool box holders into the drawer's custom sizes, and the drawer's bin list then failed."""
+    import json
+    from PySide6.QtCore import QSettings
+    from packit import APP_NAME, model as M
+    from packit.bins import model as BM
+    from packit.ui.main_window import MainWindow
+    st = QSettings(APP_NAME, APP_NAME)
+    old = st.value("library/custom", "")
+    st.setValue("library/custom", json.dumps([dict(M.LIB["gf21"], key="c1", custom=True, cat="custom")]))
+    try:
+        ins = M.sample_doc()
+        path = tmp_path / "p.packit"
+        path.write_text(M.project_json([ins, BM.Doc()], current=1))
+        w = MainWindow(str(path))
+        bins = w.boxes[1]["win"].doc
+        assert all("w" in c for c in bins.d["custom"])
+        assert any(c.get("key") == "c1" for c in w.boxes[0]["doc"].d["custom"])
+        w.dirty = False
+        w.close()
+    finally:
+        st.setValue("library/custom", old)

@@ -198,7 +198,8 @@ class BoxDialog(QDialog):
         g.addWidget(self.joint, 1, 1, 1, 3)
         v.addLayout(g)
         v.addWidget(self.split)
-        v.addWidget(_hint("Plates bigger than the bed are split into tiles that lock together."))
+        v.addWidget(_hint("Plates bigger than the bed are split into tiles that lock together, each at least 2 mm "
+                          "inside the bed all round. Every container in the project uses this printer bed."))
 
         v.addWidget(_label("Printing"))
         g = QGridLayout()
@@ -489,6 +490,12 @@ class ExportDialog(QDialog):
         g.setColumnStretch(1, 1)
         v.addLayout(g)
         v.addWidget(_hint("Parts are exported as print-ready meshes in millimetres, each sitting flat on the bed."))
+        bed = doc.plate["bed"]
+        self.bed_note = _hint("Plate tiles and big holders are cut to fit your %s × %s print bed (set in Box settings), "
+                              "and every part is measured against it once it's built. The whole insert as one file "
+                              "is for checking the layout, not for printing in one go." % (
+                                  M.to_units(doc.d, bed["x"]), M.with_unit(doc.d, bed["y"])))
+        v.addWidget(self.bed_note)
         self.csv = QCheckBox("Also write a print list (CSV) with quantities and sizes")
         self.csv.setChecked(settings.value("export/csv", "true") == "true")
         self.csv.setToolTip("A spreadsheet of every part: how many to print, its size, which layer it's for, "

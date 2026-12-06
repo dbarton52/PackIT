@@ -46,6 +46,9 @@ def export(doc, cache, scope, formats, include, folder, sel=None, csv_list=True,
         built.append((p, arr))
         for n in p["meta"].get("notes") or []:
             warnings.append("%s: %s" % (p["name"], n))
+    if scope != "plate":
+        from ..exporter import bed_warnings
+        warnings = bed_warnings(doc.d["bed"], built) + warnings
     if progress and progress(len(parts), len(parts) + 1, "Writing files") is False:
         return [], ["Cancelled."]
     files = []

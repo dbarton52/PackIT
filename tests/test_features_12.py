@@ -83,7 +83,8 @@ def test_too_big_holder_is_flagged_when_splitting_is_off():
 def test_tiles_get_ids_engraved_underneath():
     d = M.sample_doc()
     parts = [p for p in S.parts_for(d, ("floor",)) if p["kind"] == "plate"]
-    assert [p["name"][-4:] for p in parts] == ["[F1]", "[F2]", "[F3]", "[F4]"]
+    n = d.tile_count()
+    assert n >= 4 and [p["name"][-4:] for p in parts] == ["[F%d]" % (k + 1) for k in range(n)]
     tiles = S.tile_solids(d, "floor")
     d.plate["partIds"] = False
     plain = S.tile_solids(d, "floor")

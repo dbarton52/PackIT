@@ -150,9 +150,45 @@ class Inspector(QWidget):
         if host.foot:
             return self._footprint()
         h = host.doc.find(host.sel) if host.sel is not None else None
+        if h is not None:
+            self.designer = None
+        if getattr(self, "designer", None) is not None:
+            return self._show_designer()
         if h is None:
             return self._summary()
         return self._holder(h)
+
+    # ------------------------------------------------------------ the Gridfinity bin designer
+    def open_designer(self):
+        from .gfdesign import new_draft
+        self.designer = new_draft()
+        self.host.sel = None
+        self.refresh()
+
+    def close_designer(self):
+        self.designer = None
+        self.refresh()
+
+    def _show_designer(self):
+        from .gfdesign import GFDesigner
+        self.title.setText("New Gridfinity bin")
+        w = GFDesigner(self.host.doc, self.designer)
+        w.addWanted.connect(self._designer_add)
+        w.saveWanted.connect(self._designer_save)
+        w.cancelled.connect(self.close_designer)
+        old = self.scroll.verticalScrollBar().value()
+        self.scroll.setWidget(w)
+        self.scroll.verticalScrollBar().setValue(old)
+
+    def _designer_add(self, e):
+        self.designer = None
+        self.host.auto_place(e)
+        self.refresh()
+
+    def _designer_save(self, e):
+        self.designer = None
+        self.host._custom_added(e)
+        self.refresh()
 
     def _summary(self):
         doc = self.host.doc
@@ -192,6 +228,9 @@ class Inspector(QWidget):
         if P["mount"] != "loose":
             nx, ny, _, _ = doc.tiles()
             rows.append(("Tiles", "%d on a %s × %s bed" % (nx * ny, M.to_units(d, P["bed"]["x"]), u(P["bed"]["y"]))))
+            if nx * ny > 1:
+                tw, td = doc.largest_tile()
+                rows.append(("Largest tile", "about %s × %s" % (M.to_units(d, tw), u(td))))
         if not lid and P["riser"] and P["mount"] not in ("loose", "gridfinity"):
             rows.append(("Raised on legs", u(P["riser"])))
         hs = doc.holders()
@@ -297,6 +336,11 @@ class Inspector(QWidget):
                      "No neighbours touching, so no clips.")
         lay.addWidget(sec)
 
+        if h["geo"] == "gfbin":
+            from .gfdesign import gf_sections, summary
+            lay.addWidget(self._hint(summary(doc, h)))
+            for gsec in gf_sections(doc, h, lambda fn: change(fn, True)):
+                lay.addWidget(gsec)
         spec = M.PSPEC.get(h["geo"], [])
         sec = Section("Shape" if h["geo"] == "outline" else "Layout", "h-layout")
         graded = bool(M.graded(h["geo"], h["p"]))
@@ -358,7 +402,7 @@ class Inspector(QWidget):
             cb.setChecked(bool(h["p"].get("notch", True)))
             cb.toggled.connect(lambda on: change(lambda x: x["p"].update(notch=on)))
             sec.add(None, cb)
-        if h["geo"] in ("cup", "gfbin"):
+        if h["geo"] == "cup":
             for key, text, tip in (("tab", "Label tab at the back", "A sloped shelf along the back of each "
                                     "compartment to write or stick a label on"),
                                    ("scoop", "Scoop at the front", "A curved front inside each compartment, so "
@@ -374,7 +418,8 @@ class Inspector(QWidget):
             cb.setChecked(bool(h.get("through")))
             cb.toggled.connect(lambda on: change(lambda x: x.update(through=on)))
             sec.add(None, cb)
-        lay.addWidget(sec)
+        if h["geo"] != "gfbin":
+            lay.addWidget(sec)
 
         if h["geo"] in M.NOPRINT:
             lay.addWidget(self._hint(
@@ -390,23 +435,7 @@ class Inspector(QWidget):
             return
         sec = Section("Height", "h-height")
         if h["geo"] == "gfbin":
-            le = LenEdit(doc, h["p"].get("hu", 3), unit="× 7 mm", integer=True)
-            le.setToolTip("Gridfinity height units: 3 for a short bin, 6 for a tall one")
-
-            def set_hu(x, v):
-                x["p"]["hu"] = max(1, min(30, int(v)))
-                x["h"] = M.gf_height(x["p"])
-            le.committed.connect(lambda v: self._int(v, lambda x, v=v: set_hu(x, v), change))
-            sec.add("Height units", le)
-            cb = QCheckBox("Stacking lip on top")
-            cb.setToolTip("Lets another bin stack on this one. Adds %s." % M.with_unit(d, M.GF_LIP))
-            cb.setChecked(bool(h["p"].get("lip", True)))
-
-            def set_lip(x, on):
-                x["p"]["lip"] = on
-                x["h"] = M.gf_height(x["p"])
-            cb.toggled.connect(lambda on: change(lambda x: set_lip(x, on)))
-            sec.add(None, cb)
+            sec.note("Set the height units and stacking lip under Size and height.")
         else:
             le = LenEdit(doc, h["h"])
             le.committed.connect(lambda v: self._len(v, lambda x, v=v: x.update(h=max(6.0, v)), False, change))

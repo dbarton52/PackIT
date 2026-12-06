@@ -47,6 +47,28 @@ def safe_name(s):
     return s[:120] or "part"
 
 
+def too_big(bed, built, skip_kinds=()):
+    """Parts that don't fit the print bed, either way round: [(part, width, depth)]. built is [(part, (verts, faces))]."""
+    bx, by = float(bed["x"]), float(bed["y"])
+    out = []
+    for p, (v, f) in built:
+        if p["kind"] in skip_kinds or not len(v):
+            continue
+        ext = v.max(axis=0) - v.min(axis=0)
+        w, d = float(ext[0]), float(ext[1])
+        if not ((w <= bx + 0.05 and d <= by + 0.05) or (w <= by + 0.05 and d <= bx + 0.05)):
+            out.append((p, w, d))
+    return out
+
+
+def bed_warnings(bed, built, units="mm", skip_kinds=()):
+    out = []
+    for p, w, d in too_big(bed, built, skip_kinds):
+        out.append("%s is %.1f × %.1f mm and won't fit your %.0f × %.0f mm print bed." % (
+            p["name"], w, d, float(bed["x"]), float(bed["y"])))
+    return out
+
+
 def plan(doc, scope, surfaces=None, sel=None):
     d = M.Doc(doc.snapshot())
     parts = S.parts_for(d, surfaces, whole_plate=(scope == "whole"))
@@ -81,6 +103,9 @@ def export(doc, cache, scope, formats, folder, surfaces=None, sel=None, csv_list
                 warnings.append("%s: %s" % (p["name"], p["meta"]["error"]))
             continue
         built.append((p, arr))
+    if scope != "whole":
+        # every print file must fit the bed: say so plainly when one doesn't
+        warnings = bed_warnings(doc.plate["bed"], built) + warnings
     if progress and progress(len(parts), len(parts) + 1, "Writing files") is False:
         return [], ["Cancelled."]
     files = []

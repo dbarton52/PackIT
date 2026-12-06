@@ -161,7 +161,8 @@ class LibraryPanel(QWidget):
     customRemoved = Signal(int)
     traceWanted = Signal()
     photoWanted = Signal()
-    toolWanted = Signal(str)          # make a tool for shaped pockets: "scan", "photo" or "template"
+    toolWanted = Signal(str)
+    gfDesignWanted = Signal()         # open the Gridfinity bin designer on the right          # make a tool for shaped pockets: "scan", "photo" or "template"
 
     def __init__(self, host):
         super().__init__()
@@ -220,6 +221,13 @@ class LibraryPanel(QWidget):
                 if c == cat:
                     e = M.LIB[key]
                     lay.addWidget(LibItem(self, e, self._sub(e)))
+            if cat == "gridfinity":
+                gb = QPushButton(icon("plus"), " Design a Gridfinity bin…")
+                gb.setObjectName("Dashed")
+                gb.setToolTip("Set the size, height, walls, compartments, dividers, label tabs and scoops of a new "
+                              "Gridfinity bin, with a preview, on the right")
+                gb.clicked.connect(self.gfDesignWanted.emit)
+                lay.addWidget(gb)
         hint = QLabel("Press R while dragging to turn a holder. Drop the sized-to-fit cup into a gap "
                       "and it grows to fill it.")
         hint.setObjectName("Hint")

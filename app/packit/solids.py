@@ -340,32 +340,15 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
                     z0 = max(z0, H - depth)
                 cuts.append(prism(cs, z0, H + 1))
                 bottoms.append((c, z0))
+        if geo in ("cup", "gfbin"):
+            cuts += divider_cuts(p, g, uw, ud, ox, oy, H, fl)
         if geo == "gfbin" and p.get("lip", True) and H > M.GF_LIP + fl + 1:
             cuts.append(gf_lip_cut(uw, ud, H))
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
         if geo in ("cup", "gfbin") and (p.get("tab") or p.get("scoop")):
-            top = H - (M.GF_LIP + 0.6 if geo == "gfbin" and p.get("lip", True) else 0.8)
-            add = []
-            for c in g["divs"]:
-                x0, x1 = c["x"] + ox - 0.01, c["x"] + ox + c["w"] + 0.01
-                y0, y1 = c["y"] + oy - 0.01, c["y"] + oy + c["h"] + 0.01
-                if p.get("tab") and c["h"] > 25 and top - fl > 14:
-                    t = min(13.0, c["h"] * 0.3)
-                    pts = [(x, y, z) for x in (x0, x1) for y, z in ((y0, top), (y0 + t, top), (y0 + t, top - 1.4),
-                                                                     (y0, top - t - 1.4))]
-                    add.append(m3d.Manifold.hull_points(pts))
-                if p.get("scoop") and c["h"] > 20:
-                    R = min(14.0, c["h"] / 3, (top - fl) * 0.7)
-                    if R > 3:
-                        blk = m3d.Manifold.cube((x1 - x0, R, R)).translate((x0, y1 - R, fl - 0.01))
-                        cyl = m3d.Manifold.cylinder(x1 - x0 + 2, R, R, 48).rotate((0, 90, 0)).translate(
-                            (x0 - 1, y1 - R, fl + R))
-                        add.append(blk - cyl)
-            ad = union(add)
-            if ad is not None:
-                solid = union([solid, ad])
+            solid = union([solid] + bin_extras(p, g, ox, oy, H, fl, geo))
     tcs = text_cs(doc, h)
     style = doc.plate.get("labelStyle", "engraved")
     if tcs is not None:
@@ -401,6 +384,90 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
             if sc:
                 solid = solid - union(sc)
     return solid
+
+
+def bin_top(p, H, geo):
+    """Top of the compartments' rim: under the stacking lip on a Gridfinity bin."""
+    return H - (M.GF_LIP + 0.6 if geo == "gfbin" and p.get("lip", True) else 0.8)
+
+
+def divider_top(p, H, fl):
+    """Height of the dividers' tops (they're full height unless lowered)."""
+    dh = p.get("divH")
+    return min(H, fl + float(dh)) if dh else H
+
+
+def divider_cuts(p, g, uw, ud, ox, oy, H, fl):
+    """Cuts that lower, notch or slope the dividers between compartments."""
+    wall, dt = M.bin_walls(p)
+    x0, y0, x1, y1 = ox + wall, oy + wall, ox + g["w"] - wall, oy + g["d"] - wall
+    if x1 - x0 < 1 or y1 - y0 < 1:
+        return []
+    top = divider_top(p, H, fl)
+    out = []
+    if top < H - 0.01:
+        out.append(m3d.Manifold.cube((x1 - x0, y1 - y0, H + 1 - top)).translate((x0, y0, top)))
+    shape = p.get("divShape", "straight")
+    divs = g["divs"]
+    if shape == "slope" and len(divs) > 1:
+        # down to 35% of the divider height at the front, so you reach in from the front
+        lo = fl + (top - fl) * 0.35
+        pts = [(x, y, z) for x in (x0, x1) for y, z in ((y0, top), (y1, lo))] + \
+              [(x, y, H + 1) for x in (x0, x1) for y in (y0, y1)]
+        out.append(m3d.Manifold.hull_points(pts))
+    elif shape == "notch":
+        depth = top - fl
+        for c in divs:
+            cx0, cy0, cw, ch = c["x"] + ox, c["y"] + oy, c["w"], c["h"]
+            # the divider to the right of this compartment, and the one in front of it
+            if cx0 + cw < x1 - 0.5:
+                out.append(_notch(cx0 + cw + dt / 2, cy0 + ch / 2, ch, dt, top, depth, H, along_y=True))
+            if cy0 + ch < y1 - 0.5:
+                out.append(_notch(cx0 + cw / 2, cy0 + ch + dt / 2, cw, dt, top, depth, H, along_y=False))
+        out = [o for o in out if o is not None]
+    return out
+
+
+def _notch(cx, cy, length, dt, top, depth, H, along_y):
+    """A round-bottomed finger notch down from the top of a divider, centred at (cx, cy)."""
+    r = min(11.0, length * 0.22)
+    nd = min(depth * 0.6, 2 * r + 8)
+    if r < 3 or nd < r + 1:
+        return None
+    zc = top - nd + r
+    t = dt + 2
+    if along_y:      # a divider running front to back: the notch is cut across x
+        box = m3d.Manifold.cube((t, 2 * r, H + 1 - zc)).translate((cx - t / 2, cy - r, zc))
+        cyl = m3d.Manifold.cylinder(t, r, r, 40).rotate((0, 90, 0)).translate((cx - t / 2, cy, zc))
+    else:
+        box = m3d.Manifold.cube((2 * r, t, H + 1 - zc)).translate((cx - r, cy - t / 2, zc))
+        cyl = m3d.Manifold.cylinder(t, r, r, 40).rotate((-90, 0, 0)).translate((cx, cy - t / 2, zc))
+    return box + cyl
+
+
+def bin_extras(p, g, ox, oy, H, fl, geo):
+    """Label tabs at the back and scoops at the front of each compartment."""
+    top = bin_top(p, H, geo)
+    dtop = divider_top(p, H, fl)
+    low = dtop < top - 0.5 or p.get("divShape") == "slope"
+    add = []
+    for c in g["divs"]:
+        x0, x1 = c["x"] + ox - 0.01, c["x"] + ox + c["w"] + 0.01
+        y0, y1 = c["y"] + oy - 0.01, c["y"] + oy + c["h"] + 0.01
+        # with lowered dividers only the back row has a wall to hang a tab on
+        if p.get("tab") and c["h"] > 25 and top - fl > 14 and not (low and c.get("j", 0) > 0):
+            t = min(float(p.get("tabW") or 13.0), c["h"] * 0.4)
+            pts = [(x, y, z) for x in (x0, x1) for y, z in ((y0, top), (y0 + t, top), (y0 + t, top - 1.4),
+                                                             (y0, top - t - 1.4))]
+            add.append(m3d.Manifold.hull_points(pts))
+        if p.get("scoop") and c["h"] > 20:
+            R = min(float(p.get("scoopR") or 14.0), c["h"] / 3, (top - fl) * 0.7)
+            if R > 3:
+                blk = m3d.Manifold.cube((x1 - x0, R, R)).translate((x0, y1 - R, fl - 0.01))
+                cyl = m3d.Manifold.cylinder(x1 - x0 + 2, R, R, 48).rotate((0, 90, 0)).translate(
+                    (x0 - 1, y1 - R, fl + R))
+                add.append(blk - cyl)
+    return add
 
 
 def text_cs(doc, h):

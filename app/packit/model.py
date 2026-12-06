@@ -154,6 +154,22 @@ LIBRARY = [
 ]
 
 
+WALL = 1.6                 # default wall of cups and Gridfinity bins
+DIV_SHAPES = [("straight", "Straight"), ("notch", "Finger notch in the middle"), ("slope", "Sloped down to the front")]
+
+
+def bin_walls(p):
+    """(outer wall, divider) thickness of a cup or Gridfinity bin."""
+    wall = max(0.8, min(5.0, float(p.get("wall") or WALL)))
+    dt = p.get("divT")
+    return wall, max(0.8, min(5.0, float(dt))) if dt else wall
+
+
+def gf_size(n):
+    """Outside size of a Gridfinity bin n cells across."""
+    return round(max(1, int(n)) * GF - GF_GAP, 2)
+
+
 def gf_height(p):
     """Height above the feet of a Gridfinity bin of p["hu"] units (plus the stacking lip)."""
     return round(max(1, int(p.get("hu", 3))) * GF_UNIT - GF_BASE + (GF_LIP if p.get("lip", True) else 0.0), 2)
@@ -174,7 +190,7 @@ PSPEC = {
               ("angle", "Tilt", "°", 0, 60, True)],
     "hex": [("cols", "Bits across", "", 1, 40, True), ("rows", "Rows", "", 1, 10, True),
             ("af", "Hex across flats", "mm", 4, 14, False), ("pitch", "Spacing", "mm", 7, 30, False)],
-    "gfbin": [("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
+    "gfbin": [],           # the Gridfinity bin designer's own settings (ui/gfdesign.py)
     "cup": [("w", "Width", "mm", 20, 600, False), ("d", "Depth", "mm", 20, 600, False),
             ("divX", "Columns", "", 1, 10, True), ("divY", "Rows", "", 1, 10, True)],
     "pocket": [("pw", "Pocket width", "mm", 20, 300, False), ("pd", "Pocket length", "mm", 20, 400, False),
@@ -269,13 +285,13 @@ def geom(g, p):
                 cuts.append({"t": "h", "x": E + R + i * p["pitch"], "y": E + p["af"] / 2 + j * p["pitch"], "R": R})
     elif g in ("cup", "gfbin"):
         w, d = p["w"], p["d"]
-        wall = 1.6
+        wall, dt = bin_walls(p)
         nx, ny = int(p["divX"]), int(p["divY"])
-        cw = (w - 2 * wall - (nx - 1) * wall) / nx
-        ch = (d - 2 * wall - (ny - 1) * wall) / ny
+        cw = (w - 2 * wall - (nx - 1) * dt) / nx
+        ch = (d - 2 * wall - (ny - 1) * dt) / ny
         for j in range(ny):
             for i in range(nx):
-                divs.append({"x": wall + i * (cw + wall), "y": wall + j * (ch + wall), "w": cw, "h": ch})
+                divs.append({"x": wall + i * (cw + dt), "y": wall + j * (ch + dt), "w": cw, "h": ch, "i": i, "j": j})
     elif g == "pocket":
         n = max(1, int(p.get("count", 1)))
         step = p["pw"] + 8
@@ -594,7 +610,7 @@ def new_holder(hid, key, x=0.0, y=0.0, lib_entry=None, **kw):
     L = lib_entry or LIB[key]
     h = {"id": hid, "key": L["key"], "geo": L["geo"], "cat": L["cat"], "name": L["name"],
          "p": copy.deepcopy(L["p"]), "h": float(L["h"]), "up": float(L["up"]), "x": float(x), "y": float(y),
-         "rot": 0, "label": "", "through": bool(L.get("through", False))}
+         "rot": 0, "label": L.get("label", ""), "through": bool(L.get("through", False))}
     for k, v in kw.items():
         if k == "p":
             h["p"].update(v)

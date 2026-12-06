@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+- **Design a Gridfinity bin.** A new button under Gridfinity bins in the holder list opens a designer on the right with a live preview. Set the size in cells, the height in 7 mm units and the stacking lip, the outer wall thickness, the compartments (columns and rows), the divider thickness, height and shape (straight, a finger notch in the middle, or sloped down to the front), a label tab at the back with its depth, and a scoop at the front with its radius. **Add to box** drops it in the first free spot; **Save to my holders** keeps it to drag in again.
+- Every Gridfinity bin in the box has the same settings on the right when you select it.
+- Fixed: reopening a project whose last-shown container was a drawer of bins, while you had holders saved under My holders, could stop the drawer's bin list from opening.
+
 ## 2.0.0
 
 PackIT is now the full app: everything that was in BinMaker is part of it.

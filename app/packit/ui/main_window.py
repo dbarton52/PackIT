@@ -356,6 +356,7 @@ class MainWindow(QMainWindow):
         lib.traceWanted.connect(lambda: self.command("trace"))
         lib.photoWanted.connect(lambda: self.command("tracephoto"))
         lib.toolWanted.connect(self.new_shaped_tool)
+        lib.gfDesignWanted.connect(lambda: self.command("gfdesign"))
         self.plate.status.connect(self.say)
         self.plate.cursorMoved.connect(self._cursor)
         self.plate.footChanged.connect(lambda: self._later.start())
@@ -400,16 +401,23 @@ class MainWindow(QMainWindow):
         self._after_load(dirty=False)
         self.say(IDLE)
 
-    def _apply_saved_customs(self):
+    def _apply_saved_customs(self, docs=None):
+        """Add My holders, kept in the settings, to the tool box inserts (never to a drawer of bins, which keeps
+        its own custom sizes)."""
+        from .. import exporter as X
         try:
             cs = json.loads(self.settings.value("library/custom", "") or "[]")
         except Exception:
             cs = []
-        if isinstance(cs, list):
-            have = {c.get("key") for c in self.doc.d["custom"]}
+        if not isinstance(cs, list):
+            return
+        for doc in (docs or [self.doc]):
+            if X.is_bins(doc):
+                continue
+            have = {c.get("key") for c in doc.d["custom"]}
             for c in cs:
                 if isinstance(c, dict) and c.get("geo") in M.GEO_NAMES and c.get("key") not in have:
-                    self.doc.d["custom"].append(c)
+                    doc.d["custom"].append(c)
 
     def _save_customs(self):
         self.settings.setValue("library/custom", json.dumps(self.doc.d["custom"]))
@@ -426,7 +434,7 @@ class MainWindow(QMainWindow):
         self.doc = doc
         self.path = path
         self.undo_stack, self.redo_stack = [], []
-        self._apply_saved_customs()
+        self._apply_saved_customs(docs)
         self._after_load(dirty=False, docs=docs, cur=cur)
         self._add_recent(path)
         self.say("Opened %s." % os.path.basename(path))
@@ -1335,6 +1343,11 @@ class MainWindow(QMainWindow):
                  "geo": h["geo"], "p": copy.deepcopy(h["p"]), "h": h["h"], "up": h["up"],
                  "through": h.get("through", False), "custom": True}
             self._custom_added(e)
+        elif name == "gfdesign":
+            if self.foot:
+                self.set_foot(False)
+            self.inspector.open_designer()
+            self.say("Set up the new Gridfinity bin on the right, then press Add to box.")
         elif name == "trace":
             dlg = TraceDialog(self, doc)
             if dlg.exec() and dlg.entry:

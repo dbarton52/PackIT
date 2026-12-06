@@ -81,6 +81,16 @@ The same saved tools work in a tool box insert. They're listed under **My tools:
 
 Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket.
 
+### Design a Gridfinity bin
+
+Under **Gridfinity bins** in the holder list, click **Design a Gridfinity bin…**. The right-hand panel turns into a designer with a preview from above and cut through from the front. Set:
+
+- **Size and height:** width and depth in 42 mm cells, height in 7 mm units, and a stacking lip.
+- **Walls and dividers:** outer wall thickness, columns and rows of compartments, divider thickness, divider height (blank for full height), and divider shape: straight, a finger notch in the middle, or sloped down to the front.
+- **Label and scoops:** a label tab at the back of each compartment and how deep it reaches, and a scoop at the front with its radius.
+
+Click **Add to box** to drop it into the first free spot, or **Save to my holders** to keep the design. Select any Gridfinity bin in the box to change the same settings later.
+
 ### Deep tubs and lift-out trays
 
 Plastic tubs are often wider at the rim than at the floor. In **Box settings**, set **Width at the rim** and **Depth at the rim** as well as the floor size. Holders stay straight, but each lift-out tray is made bigger to follow the walls at its height.

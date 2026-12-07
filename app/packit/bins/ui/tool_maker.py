@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from .. import meshio
 from .. import model as M
+from .. import orient as O
 from .. import toolshape as TS
 from . import tool_library as TL
 from .theme import C
@@ -199,7 +200,18 @@ class ScanToolDialog(_MakerBase):
         flip.setToolTip("Use this if you scanned the tool's underside facing up")
         flip.clicked.connect(lambda: self._turn("X", 180))
         g.addWidget(flip, 2, 0, 1, 3)
+        orient = QPushButton("Orient by clicking faces…")
+        orient.setToolTip("Turn the scan in 3D, click a face you know (such as the striking end) and say which "
+                          "way it points")
+        orient.clicked.connect(self._orient)
+        g.addWidget(orient, 3, 0, 1, 3)
         side.addLayout(g)
+        self.round = QCheckBox("Round tool: rebuild it from its axis")
+        self.round.setToolTip("For tools that are round all along (nail sets, punches, screwdrivers). PackIT finds "
+                              "the centre line, measures the radius all along it and rebuilds the tool, so the "
+                              "side the scanner couldn't see is filled in.")
+        self.round.toggled.connect(self._round_toggled)
+        side.addWidget(self.round)
         self.holes = QCheckBox("Keep holes through the tool (e.g. a wrench's ring end)")
         self.holes.toggled.connect(self._later)
         side.addWidget(self.holes)
@@ -269,6 +281,10 @@ class ScanToolDialog(_MakerBase):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.R = TS.lay_flat(self.v, self.f)
+            self._round_fit = None
+            self.round.blockSignals(True)
+            self.round.setChecked(False)
+            self.round.blockSignals(False)
         except Exception as e:
             traceback.print_exc()
             self._say("Couldn't work out how it lies: %s" % e, True)
@@ -281,10 +297,41 @@ class ScanToolDialog(_MakerBase):
             return
         r = {"X": (deg, 0, 0), "Y": (0, deg, 0), "Z": (0, 0, deg)}[ax]
         self.R = TS.rot_xyz(*r) @ self.R
+        if self.round.isChecked() and ax != "X":
+            self.round.setChecked(False)
+            return
         self._rebuild()
 
     def _later(self, *_):
         self._t.start()
+
+    def _orient(self):
+        if self.v is None:
+            self._say("Load a scan first.", True)
+            return
+        from .orient_dialog import OrientDialog
+        dlg = OrientDialog(self, self.v, self.f, self.R, path=self.path)
+        if dlg.exec():
+            self.R = dlg.R
+            self._round_fit = dlg.round
+            self.round.blockSignals(True)
+            self.round.setChecked(dlg.round is not None)
+            self.round.blockSignals(False)
+            self._rebuild()
+
+    def _round_toggled(self, on):
+        self._round_fit = None
+        if on and self.v is not None:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self._round_fit = O.round_tool(self.v, self.f, self.R)
+                self.R = self._round_fit["R"]
+            except Exception as e:
+                traceback.print_exc()
+                self._say("Couldn't find a round axis: %s" % e, True)
+            finally:
+                QApplication.restoreOverrideCursor()
+        self._rebuild()
 
     def _scale(self):
         val = _num(self.meas.text())
@@ -298,9 +345,14 @@ class ScanToolDialog(_MakerBase):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            sh = TS.shape_from_mesh(self.v, self.f, self.R, 1.0, name=self.names.name.text(),
-                                    keep_holes=self.holes.isChecked(),
-                                    source={"type": "scan", "file": os.path.basename(self.path or "")})
+            src = {"type": "scan", "file": os.path.basename(self.path or "")}
+            rf = getattr(self, "_round_fit", None)
+            if self.round.isChecked() and rf is not None:
+                src["round"] = True
+                sh = TS.from_stations(self.names.name.text(), O.stations(rf["xs"], rf["rs"]), src)
+            else:
+                sh = TS.shape_from_mesh(self.v, self.f, self.R, 1.0, name=self.names.name.text(),
+                                        keep_holes=self.holes.isChecked(), source=src)
             self._raw_size = sh["size"]
             self.shape = sh
             k = self._scale()

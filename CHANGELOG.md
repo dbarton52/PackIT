@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+
+- **Orient a scan.** A scan comes out of the scanner pointing any old way. **Tools > Orient a scan for Fusion 360…** (Edit menu in a tool box) opens it in 3D: click a face you recognise, such as the end of a nail set that the hammer strikes, and say which way it points (right end, left end, front, back, up or down). PackIT fits a flat plane to the area you clicked and turns the scan so that face points that way. The first face you set stays put; the second only spins the tool about it, so two clicks fix any scan. **Lay flat** and the 90° turns are there too.
+- **Round tools.** For tools that are round all along (nail sets, punches, screwdrivers), **Round tool: axis along X** finds the centre line from circles fitted along the scan, lays it left to right, and measures the radius all along it. Half a scan is enough, so the underside the scanner never saw is filled in. In **Add a tool from a 3D scan**, tick **Round tool: rebuild it from its axis** to make the pocket from that clean round shape.
+- **Flat bases are hidden.** Pika closes an open scan with a flat sheet where the tool sat on the table. PackIT finds it and leaves it out.
+- **Save for Fusion 360**: the turned scan as STL (X along the tool, Z up, resting on Z = 0), a clean closed round solid for round tools, the top outline as SVG for a sketch on the XY plane, and the side profile as SVG for the XZ plane (for a round tool, the half-section to revolve).
+- **Add a tool from a 3D scan** has an **Orient by clicking faces…** button that opens the same window.
+
 ## 2.3.0
 
 - **Base pieces screen.** When you export parts and the export includes a base, a **Base pieces** window shows the whole base of the container cut into the pieces it will print as. Each piece shows the size it prints at, joints included: green when it fits your printer, red when it doesn't. Click any line between cells (or peg squares) to add a cut right across the base, or click an orange cut to take it away. **Work the cuts out for me** goes back to PackIT's own cuts. Export waits until every piece fits. It's also under **Box > Base pieces…**.

@@ -66,6 +66,7 @@ New to this? Press **Custom tool bin…** under Tool trays (or **Tools > Custom 
 Add a tool from the **Tools** menu (or **Add a tool…** in the bin list) in one of three ways:
 
 - **From a 3D scan.** Load an STL, OBJ, 3MF or PLY in millimetres. The scan doesn't need to be closed: PackIT reads only the tool's underside, so you can even scan just that side. **Lay flat** sets it down the way it rests on a table, and **Check a size** rescales it to a caliper reading.
+  If the scan comes in pointing the wrong way, press **Orient by clicking faces…**: click a face you know, such as the striking end of a nail set, and say which way it points. For a tool that is round all along, tick **Round tool: rebuild it from its axis**; PackIT finds its centre line, measures it all along, and fills in the side the scanner couldn't see.
 - **From photos.** Print the marker sheet (**Tools > Print the marker sheet…**) at 100% and check its line measures 100 mm. Lay the tool between the dashed lines (long tools can lie across two pages taped end to end) and photograph it straight down. The markers set the true size. Add a second photo with the tool rolled onto its side, underside toward the sheet's bottom edge, and the pocket follows its side profile; or just type a thickness. One photo can hold a whole set of wrenches.
 - **From measurements.** Pick a screwdriver, nut driver, socket, bit, pen, chisel, hex key, wrench or flat tool and type a few caliper numbers. Fill in a row per tool to add a whole set at once.
 
@@ -74,6 +75,14 @@ Drag a tool from **My tools** onto the drawer for a tray sized to it, or onto an
 Tools stick up above the insert. Choose **Outer walls: tall enough to stack** and the walls rise so another bin can sit on top without touching them, or **Low** to leave them open. Pocket outlines export as SVG (from the tray or a single tool) for Fusion 360.
 
 Saved tools live in `%APPDATA%\PackIT\Tools` as `.bintool` files. The first time PackIT 2.0 opens it copies in any tools you saved in BinMaker; layouts keep their own copy, so they open the same on any PC. Older single-scan **Tool cutout bins** still open and print as before.
+
+### Orient a scan for Fusion 360
+
+A scan doesn't know which way is up. **Tools > Orient a scan for Fusion 360…** (in a tool box it's under **Edit**) opens it in 3D:
+
+1. **Start from a guess.** **Lay flat** rests it as it would lie on a table. **Round tool: axis along X** is for tools that are round all along, like a nail set or a punch: PackIT finds the centre line and lays it left to right. If the scanner closed the scan with a flat sheet where the tool sat (Pika does), it's hidden.
+2. **Click a face, then say which way it points.** Drag to turn the view and click (without dragging) on a face you know, such as the flat end the hammer strikes. It turns orange. Choose **Right end (+X)**, **Up (+Z)** or another direction and press **Set**. The first face you set stays put; the second only spins the tool about it. Red is +X, green +Y, blue +Z.
+3. **Save for Fusion 360.** The turned scan as STL, a clean closed round solid (round tools), the top outline as SVG for a sketch on the XY plane, and the side profile as SVG for the XZ plane. For a round tool the side profile is the half-section: revolve it about its bottom edge. Everything is in millimetres, Z up.
 
 ### Shaped pockets in a tool box insert
 

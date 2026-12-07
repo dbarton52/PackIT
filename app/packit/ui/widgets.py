@@ -151,3 +151,20 @@ class Seg(QWidget):
             b.setChecked(b.property("val") == val)
 
 
+
+
+def swap_scroll(scroll, body):
+    """Put a freshly built panel into a scroll area, keeping the scroll position.
+
+    QScrollArea.setWidget deletes the old panel at once. A panel is rebuilt from inside
+    its own fields' signals (Enter in a size field, a new choice in a list), so the
+    field that sent the signal would be deleted while Qt is still using it, and on
+    Windows that can close the app. The old panel is taken out and deleted once the
+    signal is done instead."""
+    pos = scroll.verticalScrollBar().value()
+    old = scroll.takeWidget()
+    scroll.setWidget(body)
+    if old is not None:
+        old.hide()
+        old.deleteLater()
+    scroll.verticalScrollBar().setValue(pos)

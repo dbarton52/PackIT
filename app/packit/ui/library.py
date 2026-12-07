@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLab
 from .. import model as M
 from .plate import paint_holder, raw_dims
 from .theme import C, icon
+from .widgets import swap_scroll
 
 
 class Thumb(QWidget):
@@ -235,9 +236,7 @@ class LibraryPanel(QWidget):
         hint.setContentsMargins(6, 10, 6, 0)
         lay.addWidget(hint)
         lay.addStretch(1)
-        old = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(body)
-        self.scroll.verticalScrollBar().setValue(old)
+        swap_scroll(self.scroll, body)
 
     def _tools(self, lay, doc):
         """The saved tools (the same library the drawers of bins use), each as a holder whose pocket

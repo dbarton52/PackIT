@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, Q
 
 from .. import model as M
 from .theme import C, icon
+from ...ui.widgets import swap_scroll  # noqa: F401  (shared with the drawer of bins)
 
 _open_state = {}
 

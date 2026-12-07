@@ -379,6 +379,43 @@ def size_to_tools(doc, b):
     return w, d
 
 
+def shift_tools(b, dx, dy):
+    """Move every pocket in the bin by (dx, dy) mm."""
+    for t in b.get("tools") or []:
+        t["x"] += dx
+        t["y"] += dy
+    st = settings(b)
+    if st["channel"] in ("x", "y") and st.get("channelPos") is not None:
+        b["tray"]["channelPos"] += dy if st["channel"] == "x" else dx
+
+
+def resize(b, w=None, d=None):
+    """Change the bin's size, keeping the pockets where they are relative to its middle."""
+    ow, od = b["w"], b["d"]
+    if w is not None:
+        b["w"] = float(w)
+    if d is not None:
+        b["d"] = float(d)
+    shift_tools(b, (b["w"] - ow) / 2, (b["d"] - od) / 2)
+
+
+def smaller_fit(doc, b):
+    """(w, d) of the smallest bin the tools fit in as they're placed now, when that's smaller
+    than the bin is (Gridfinity bins in whole units); None otherwise."""
+    r = needed_size(doc, b)
+    if r is None:
+        return None
+    w, d = r[0], r[1]
+    if b["kind"] == "gf":
+        w = max(1, math.ceil((w + M.GFGAP) / M.GF - 1e-6)) * M.GF - M.GFGAP
+        d = max(1, math.ceil((d + M.GFGAP) / M.GF - 1e-6)) * M.GF - M.GFGAP
+    else:
+        w, d = math.ceil(w), math.ceil(d)
+    if w < b["w"] - 0.5 or d < b["d"] - 0.5:
+        return w, d
+    return None
+
+
 def add_tool(doc, b, sh, x=None, y=None):
     """Put a library tool into a tray (copying its shape into the layout)."""
     doc.d.setdefault("tools", {})[sh["id"]] = copy.deepcopy(sh)

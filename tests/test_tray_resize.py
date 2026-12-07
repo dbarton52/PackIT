@@ -30,12 +30,12 @@ def test_resize_keeps_pockets_centred():
     doc, b = _tray()
     TT.arrange(doc, b)
     TT.size_to_tools(doc, b)
-    before = [(t["x"] - b["w"] / 2, t["y"] - b["d"] / 2) for t in b["tools"]]
+    before = [v for t in b["tools"] for v in (t["x"] - b["w"] / 2, t["y"] - b["d"] / 2)]
     SD.resize(doc, b, d=b["d"] - M.GF)
-    after = [(t["x"] - b["w"] / 2, t["y"] - b["d"] / 2) for t in b["tools"]]
+    after = [v for t in b["tools"] for v in (t["x"] - b["w"] / 2, t["y"] - b["d"] / 2)]
     assert after == pytest.approx(before)
     TT.resize(b, w=b["w"] + M.GF)
-    assert [(t["x"] - b["w"] / 2, t["y"] - b["d"] / 2) for t in b["tools"]] == pytest.approx(before)
+    assert [v for t in b["tools"] for v in (t["x"] - b["w"] / 2, t["y"] - b["d"] / 2)] == pytest.approx(before)
 
 
 def test_turned_tools_fit_a_smaller_bin():

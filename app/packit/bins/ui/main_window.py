@@ -139,6 +139,7 @@ class BinsWindow(QMainWindow):
         A("keys", "&Keyboard shortcuts", lambda: c("keys"), "F1")
         A("about", "&About %s" % APP_NAME, lambda: c("about"))
         A("toolscan", "Add a tool from a 3D &scan…", lambda: self.open_tool_maker("scan"))
+        A("orientscan", "&Orient a scan for Fusion 360…", lambda: self.orient_scan())
         A("toolphoto", "Add tools from &photos…", lambda: self.open_tool_maker("photo"))
         A("tooltemplate", "Add tools from &measurements…", lambda: self.open_tool_maker("template"))
         A("toolimport", "&Import a tool file…", lambda: self.import_tool())
@@ -180,8 +181,8 @@ class BinsWindow(QMainWindow):
         for k in ("fillall", None, "addlevel", "dellevel", "nextlevel", "prevlevel", None, "drawer", None, "reset"):
             lo.addSeparator() if k is None else lo.addAction(a[k])
         t = mb.addMenu("&Tools")
-        for k in ("toolguide", None, "toolscan", "toolphoto", "tooltemplate", None, "toolimport", "markers", None,
-                  "toolsdir"):
+        for k in ("toolguide", None, "toolscan", "toolphoto", "tooltemplate", None, "orientscan", None, "toolimport",
+                  "markers", None, "toolsdir"):
             t.addSeparator() if k is None else t.addAction(a[k])
         h = mb.addMenu("&Help")
         h.addAction(a["keys"])
@@ -771,6 +772,10 @@ class BinsWindow(QMainWindow):
             self.say("Saved to My tools: %s. Drag a tool onto the drawer to make a tray for it." % names)
             return dlg.saved
         return []
+
+    def orient_scan(self):
+        from .orient_dialog import open_scan
+        open_scan(self)
 
     def show_custom_bin_guide(self):
         from .walkthrough import CustomBinGuide

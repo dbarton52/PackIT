@@ -49,6 +49,8 @@ TABLE = {
     "Keyboard shortcuts": "List every keyboard shortcut (F1)",
     "About PackIT": "Version and credits",
     "Add a tool from a 3D scan": "Make a tool shape from a scan file (STL, OBJ, 3MF or PLY), such as one from a Pika",
+    "Orient a scan for Fusion 360": "Turn a 3D scan the right way round by clicking its faces, and save it, its top "
+                                    "outline and side profile for Fusion 360",
     "Add tools from photos": "Make tool shapes from phone photos taken on the printed marker sheet",
     "Add tools from measurements": "Make tool shapes from caliper measurements, using a template for each kind of tool",
     "Import a tool file": "Add a .bintool file that you or someone else exported",

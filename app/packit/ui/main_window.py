@@ -103,6 +103,8 @@ class MainWindow(QMainWindow):
         A("trace", "&Trace a tool outline…", "Ctrl+T", "trace", "Make a holder shaped like your tool (Ctrl+T)")
         A("tracephoto", "Trace tools from a &photo…", "Ctrl+Shift+P", "photo",
           "Lay several tools on a sheet of paper, take one photo, and get a tray shaped to them all (Ctrl+Shift+P)")
+        A("orientscan", "&Orient a scan for Fusion 360…", None, None,
+          "Turn a 3D scan the right way round by clicking its faces, and save it for Fusion 360")
         A("plan", "&Plan view", "1", "plan")
         A("3d", "&3D preview", "2", "cube")
         A("surface", "Next &layer (floor, trays, lid)", "L")
@@ -159,7 +161,7 @@ class MainWindow(QMainWindow):
         f.addSeparator()
         f.addAction(a["exit"])
         e = mb.addMenu("&Edit")
-        for k in ("undo", "redo", None, "dup", "rotate", "delete", None, "trace", "tracephoto", "savepreset"):
+        for k in ("undo", "redo", None, "dup", "rotate", "delete", None, "trace", "tracephoto", "orientscan", "savepreset"):
             e.addSeparator() if k is None else e.addAction(a[k])
         v = mb.addMenu("&View")
         for k in ("plan", "3d", "surface", "layerup", "layerdown", None, "zoomin", "zoomout", "zoomfit"):
@@ -1406,6 +1408,9 @@ class MainWindow(QMainWindow):
                 self._custom_added(dlg.entry)
                 self.say("Added %s to My holders. Drag it into the box, or double-click it to place it." %
                          dlg.entry["name"])
+        elif name == "orientscan":
+            from ..bins.ui.orient_dialog import open_scan
+            open_scan(self)
         elif name == "tracephoto":
             from .photo_dialog import PhotoTraceDialog
             dlg = PhotoTraceDialog(self, doc, self.settings)

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, Q
 from .. import model as M
 from .. import poly as PL
 from .theme import C, CAT_COLORS, app_font, icon
-from .widgets import LenEdit, Section
+from .widgets import LenEdit, Section, swap_scroll
 
 
 class StackBar(QWidget):
@@ -90,9 +90,7 @@ class Inspector(QWidget):
 
     def _set(self, body, lay):
         lay.addStretch(1)
-        old = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(body)
-        self.scroll.verticalScrollBar().setValue(old)
+        swap_scroll(self.scroll, body)
 
     @staticmethod
     def _hint(text, obj="Hint"):
@@ -176,9 +174,7 @@ class Inspector(QWidget):
         w.addWanted.connect(self._designer_add)
         w.saveWanted.connect(self._designer_save)
         w.cancelled.connect(self.close_designer)
-        old = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(w)
-        self.scroll.verticalScrollBar().setValue(old)
+        swap_scroll(self.scroll, w)
 
     def _designer_add(self, e):
         self.designer = None

@@ -1090,10 +1090,15 @@ class MainWindow(QMainWindow):
         tdoc, b = shaped.pseudo(h["p"], self.doc.d["units"])
         b["label"] = h["name"]
 
+        made = []
+
         def heights(bb):
-            p = shaped.from_pseudo({}, bb, ed.wdoc.d.get("tools"))
+            # the editor asks while it is still being built, before `made` has it
+            tools = (made[0].wdoc if made else tdoc).d.get("tools")
+            p = shaped.from_pseudo({}, bb, tools)
             return shaped.needed_height(p, fl), shaped.stick_up(p)
         ed = TrayEditor(self, tdoc, b, holder=heights)
+        made.append(ed)
         if not ed.exec() or not ed.result:
             return
         nb, shapes = ed.result

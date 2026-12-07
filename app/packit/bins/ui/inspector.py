@@ -10,7 +10,7 @@ from .. import model as M
 from .. import subdiv as SD
 from .. import tooltray as TT
 from .theme import C, KIND_COLORS, icon, app_font
-from .widgets import LenEdit, Section, Seg, ScoopPicker
+from .widgets import LenEdit, Section, Seg, ScoopPicker, swap_scroll
 
 
 class SectionPreview(QWidget):
@@ -167,6 +167,16 @@ class Inspector(QWidget):
         except Exception:
             return None
 
+    def _gf_size(self, b, key, n):
+        """A Gridfinity bin's width or depth, typed in whole 42 mm units."""
+        if n is None:
+            return self.refresh()
+        if n > 30:
+            self.host.say("Width and depth are in 42 mm Gridfinity units: type 3 for a bin 3 units across.", True)
+            return self.refresh()
+        doc = self.doc
+        self._edit_bin(b, lambda x: SD.resize(doc, x, **{key: max(1, n) * M.GF - M.GFGAP}))
+
     def _edit_bin(self, b, fn, msg=None):
         """Change a bin; refuse (and roll back) if it would no longer fit."""
         bid = b["id"]
@@ -199,9 +209,7 @@ class Inspector(QWidget):
             self.title.setText("Bin properties")
             self._bin_panel(b)
         self.lay.addStretch(1)
-        pos = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(body)
-        self.scroll.verticalScrollBar().setValue(pos)
+        swap_scroll(self.scroll, body)
         if focus_i is not None:
             fields = [w for w in body.findChildren(QWidget) if w.focusPolicy() & Qt.TabFocus and not w.isHidden()]
             if focus_i < len(fields):
@@ -242,8 +250,8 @@ class Inspector(QWidget):
             g = QGridLayout(row)
             g.setContentsMargins(0, 0, 0, 0)
             for i, (lab, val, fn) in enumerate((
-                    ("Width", u, lambda n: self._edit_bin(b, lambda x: SD.resize(doc, x, w=max(1, n) * M.GF - M.GFGAP))),
-                    ("Depth", v, lambda n: self._edit_bin(b, lambda x: SD.resize(doc, x, d=max(1, n) * M.GF - M.GFGAP))),
+                    ("Width", u, lambda n: self._gf_size(b, "w", n)),
+                    ("Depth", v, lambda n: self._gf_size(b, "d", n)),
                     ("Height", int(doc.bin_height(b) // 7), lambda n: self._edit_bin(b, lambda x: x.update(h=max(2, n) * 7 if n else None))))):
                 l = QLabel(lab)
                 l.setObjectName("Hint")
@@ -354,6 +362,22 @@ class Inspector(QWidget):
         ed.setObjectName("Primary")
         ed.clicked.connect(lambda: self.host.open_tray_editor(b["id"]))
         sec.add(None, ed)
+        try:
+            small = TT.smaller_fit(doc, b) if tools else None
+        except Exception:
+            small = None
+        if small:
+            if b["kind"] == "gf":
+                u, v = (round((x + M.GFGAP) / M.GF) for x in small)
+                size = "%d × %d units" % (u, v)
+            else:
+                size = "%s %s" % (M.dims(d, small[0], small[1]), M.unit_label(d))
+            sec.note("The tools, as they're placed now, fit a smaller bin: %s." % size)
+            sh = QPushButton("Shrink the bin to fit the tools")
+            sh.setToolTip("Make the bin as small as the tools allow where they are now, keeping its front-left "
+                          "corner in place")
+            sh.clicked.connect(lambda: self._edit_bin(b, lambda x: TT.size_to_tools(doc, x), "Not resized"))
+            sec.add(None, sh)
         if tools:
             sv = QPushButton("Export pockets as SVG…")
             sv.clicked.connect(lambda: self.host.export_tray_svg(b["id"]))

@@ -17,7 +17,7 @@ from .. import model as M
 from .. import subdiv as SD
 from ..bingen import plans
 from .theme import C, KIND_COLORS, app_font, icon
-from .widgets import LenEdit, Section, Seg
+from .widgets import LenEdit, Section, Seg, swap_scroll
 
 EPS = 1e-6
 WALL_INK = QColor("#46535a")
@@ -1204,9 +1204,7 @@ class BinEditor(QDialog):
             self.ptitle.setText("This bin")
             self._bin_panel()
         self.lay.addStretch(1)
-        pos = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(body)
-        self.scroll.verticalScrollBar().setValue(pos)
+        swap_scroll(self.scroll, body)
         self.elev.update()
         self._tool_sync()
 

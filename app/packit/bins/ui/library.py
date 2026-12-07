@@ -12,6 +12,7 @@ from .. import model as M
 from .. import tooltray as TT
 from . import tool_library as TL
 from .theme import C, KIND_COLORS, icon, app_font
+from .widgets import swap_scroll
 
 
 class Footprint(QWidget):
@@ -318,6 +319,4 @@ class LibraryPanel(QWidget):
         hint.setContentsMargins(6, 10, 6, 0)
         lay.addWidget(hint)
         lay.addStretch(1)
-        old = self.scroll.verticalScrollBar().value()
-        self.scroll.setWidget(body)
-        self.scroll.verticalScrollBar().setValue(old)
+        swap_scroll(self.scroll, body)

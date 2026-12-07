@@ -16,7 +16,7 @@ from .. import toolshape as TS
 from .. import tooltray as TT
 from . import tool_library as TL
 from .theme import C
-from .widgets import LenEdit, Section
+from .widgets import LenEdit, Section, swap_scroll
 
 
 def thumb_icon(shape, w=56, h=30):
@@ -266,6 +266,8 @@ class TrayEditor(QDialog):
         ar.setToolTip("Pack the tools in rows with even gaps")
         ar.clicked.connect(self._arrange)
         fit = QPushButton("Size the bin to the tools")
+        fit.setToolTip("Shrink or grow the bin to fit the tools where you've put them now. Turn or move tools "
+                       "closer together first to get a smaller bin.")
         fit.clicked.connect(self._fit)
         svg = QPushButton("Export SVG…")
         svg.setToolTip("The pocket outlines, for Fusion 360 or a laser cutter")
@@ -371,6 +373,21 @@ class TrayEditor(QDialog):
                 TT.size_to_tools(self.wdoc, self.b)
         self._changed()
 
+    def _set_size(self, key, v, units=False):
+        """Width or depth typed in: the pockets stay put relative to the middle of the bin."""
+        if not v:
+            return
+        if units:
+            n = int(v)
+            if n > 30:
+                QMessageBox.information(self, "Bin size", "Width and depth here are in 42 mm Gridfinity units. "
+                                        "Type 3 for a bin 3 units (125.5 mm) across.")
+                return
+            val = max(1, n) * M.GF - M.GFGAP
+        else:
+            val = max(20.0, float(v))
+        TT.resize(self.b, **{key: val})
+
     def _fit(self):
         if not self.b.get("tools"):
             return
@@ -414,7 +431,20 @@ class TrayEditor(QDialog):
             self._prob_lbl.setText("\n".join("• " + m for m, _ in self.problems))
             self._prob_lbl.setStyleSheet("color:%s" % C["bad"])
         else:
-            self._prob_lbl.setText("Everything fits. Pockets are at least %s apart." % M.with_unit(self.wdoc.d, TT.MIN_WEB))
+            msg = "Everything fits. Pockets are at least %s apart." % M.with_unit(self.wdoc.d, TT.MIN_WEB)
+            try:
+                small = TT.smaller_fit(self.wdoc, self.b)
+            except Exception:
+                small = None
+            if small:
+                d = self.wdoc.d
+                if self.b["kind"] == "gf":
+                    u, v = (round((x + M.GFGAP) / M.GF) for x in small)
+                    msg += " As they're placed now, they'd fit a %d × %d bin. Press Size the bin to the tools." % (u, v)
+                else:
+                    msg += " As they're placed now, they'd fit %s %s. Press Size the bin to the tools." % (
+                        M.dims(d, small[0], small[1]), M.unit_label(d))
+            self._prob_lbl.setText(msg)
             self._prob_lbl.setStyleSheet("color:%s" % C["ink2"])
 
     def _side(self):
@@ -486,7 +516,8 @@ class TrayEditor(QDialog):
             row = QHBoxLayout()
             for lab, key, val in (("Width", "w", u), ("Depth", "d", v)):
                 e = LenEdit(doc, val, unit="u", integer=True)
-                e.committed.connect(edit(lambda n, key=key: b.update({key: max(1, int(n or 1)) * M.GF - M.GFGAP})))
+                e.setToolTip("In 42 mm Gridfinity units: type 3 for a bin 3 units across")
+                e.committed.connect(edit(lambda n, key=key: self._set_size(key, n, units=True)))
                 row.addWidget(QLabel(lab))
                 row.addWidget(e)
             w = QWidget()
@@ -496,7 +527,7 @@ class TrayEditor(QDialog):
             row = QHBoxLayout()
             for lab, key in (("Width", "w"), ("Depth", "d")):
                 e = LenEdit(doc, b[key])
-                e.committed.connect(edit(lambda v, key=key: b.update({key: max(20.0, v)}) if v else None))
+                e.committed.connect(edit(lambda v, key=key: self._set_size(key, v)))
                 row.addWidget(QLabel(lab))
                 row.addWidget(e)
             w = QWidget()
@@ -559,6 +590,4 @@ class TrayEditor(QDialog):
             cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(10)
         body.setMaximumWidth(340)
-        old = self.side_scroll.verticalScrollBar().value()
-        self.side_scroll.setWidget(body)
-        self.side_scroll.verticalScrollBar().setValue(old)
+        swap_scroll(self.side_scroll, body)

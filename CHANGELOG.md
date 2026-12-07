@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.1
+
+- **Fixed: PackIT could close when you changed a bin's size after adding tools.** Typing a new width or depth rebuilt the side panel while the field you typed in was still being used, which can crash on Windows. Panels are now swapped out safely. This also covers every other field and list in the bin panel, the tool tray editor, the bin editor and the holder panel.
+- **Fixed:** in a tool box, **Arrange tools and pockets…** hit a hidden error while it opened, so the holder heights didn't show at first.
+- **Resize a tool bin after placing tools.** Changing a tool bin's width or depth keeps the pockets where they are relative to the middle, so a smaller bin trims both sides evenly, not just the back. When the tools, as you've placed them, would fit a smaller bin (say after turning one nail set end for end so it nests beside another), the tool tray editor and the bin panel say so, and **Shrink the bin to fit the tools** does it in one click.
+- A Gridfinity bin's width and depth are in 42 mm units. Typing a millimetre size there (such as 125) now explains that instead of making a bin metres long.
+
 ## 2.4.0
 
 - **Orient a scan.** A scan comes out of the scanner pointing any old way. **Tools > Orient a scan for Fusion 360…** (Edit menu in a tool box) opens it in 3D: click a face you recognise, such as the end of a nail set that the hammer strikes, and say which way it points (right end, left end, front, back, up or down). PackIT fits a flat plane to the area you clicked and turns the scan so that face points that way. The first face you set stays put; the second only spins the tool about it, so two clicks fix any scan. **Lay flat** and the 90° turns are there too.

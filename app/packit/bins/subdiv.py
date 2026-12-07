@@ -353,6 +353,10 @@ def resize(doc, b, w=None, d=None):
         b["d"] = d
     if (b.get("walls") is not None or b.get("dividers") is not None) and (ow, od) != (b["w"], b["d"]):
         rescale(b, ow, od, doc.wall(b))
+    if b.get("tools"):
+        # tool pockets keep their places relative to the middle, so a smaller bin trims both sides evenly
+        from .tooltray import shift_tools
+        shift_tools(b, (b["w"] - ow) / 2, (b["d"] - od) / 2)
 
 
 def is_custom(b):

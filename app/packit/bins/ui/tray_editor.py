@@ -97,6 +97,15 @@ class TrayCanvas(QWidget):
             p.setPen(QPen(QColor("#4f6fa0"), 1, Qt.DashLine))
             p.setBrush(QColor(79, 111, 160, 45))
             p.drawRect(QRectF(self.to(ch[0], ch[3]), self.to(ch[2], ch[1])))
+        br = TT.bay_rect(doc, b)
+        if br:
+            r = QRectF(self.to(br[0], br[3]), self.to(br[2], br[1]))
+            p.setPen(QPen(QColor("#4f6fa0"), 1, Qt.DashLine))
+            p.setBrush(QColor(79, 111, 160, 60))
+            rr = min(10.0, (br[2] - br[0]) / 2, (br[3] - br[1]) / 2) * s
+            p.drawRoundedRect(r, rr, rr)
+            p.setPen(QColor("#2f4a78"))
+            p.drawText(r, Qt.AlignCenter, "Cord bay")
         bad = {i for _, i in ed.problems if i is not None}
         for i, t in enumerate(b.get("tools") or []):
             try:
@@ -401,6 +410,93 @@ class TrayEditor(QDialog):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(TT.svg(self.wdoc, self.b))
 
+    def _cord_rows(self, sec, doc, d, b, t, o, edit):
+        """Cord storage for the selected tool: none, its own well, or the shared bay."""
+        c = TT.cord(doc, t)
+        mode = QComboBox()
+        for k, lab in TT.CORD_MODES:
+            mode.addItem(lab, k)
+        mode.setCurrentIndex([k for k, _ in TT.CORD_MODES].index(c["cord"]))
+        mode.setToolTip("Where this tool's cord goes. Own cord well: a round, deep pocket beside the tool, joined "
+                        "by a channel where the cord leaves it. Shared cord bay: one long well along an edge of the "
+                        "bin for the cords of several tools.")
+        mode.currentIndexChanged.connect(lambda _=0: (t.update(cord=mode.currentData()), self._changed()))
+        sec.add("Cord", mode)
+        if c["cord"] == "none":
+            return
+        pre = QComboBox()
+        for k, lab, _, _ in TT.CORD_PRESETS:
+            pre.addItem(lab, k)
+        pre.addItem("Custom length and thickness", None)
+        cur = TT.preset_of(c)
+        pre.setCurrentIndex([k for k, _, _, _ in TT.CORD_PRESETS].index(cur) if cur else len(TT.CORD_PRESETS))
+
+        def pick(_=0):
+            k = pre.currentData()
+            for kk, _, L, dia in TT.CORD_PRESETS:
+                if kk == k:
+                    t.update(cordLen=L, cordDia=dia)
+            self._changed()
+        pre.currentIndexChanged.connect(pick)
+        sec.add("Cord size", pre)
+        ln = LenEdit(doc, c["cordLen"])
+        ln.setToolTip("The cord's length from the tool to the end of the plug. You can type feet: 6 ft")
+        ln.committed.connect(edit(lambda v: t.update(cordLen=v)))
+        sec.add("Length", ln)
+        dia = LenEdit(doc, c["cordDia"])
+        dia.setToolTip("How thick the cord is, measured across")
+        dia.committed.connect(edit(lambda v: t.update(cordDia=v)))
+        sec.add("Thickness", dia)
+        end = QComboBox()
+        for k, lab in TT.CORD_ENDS:
+            end.addItem(lab, k)
+        end.setCurrentIndex([k for k, _ in TT.CORD_ENDS].index(c["cordEnd"]))
+        end.setToolTip("Which end of the tool the cord comes out of, as the tool is drawn in My tools")
+        end.currentIndexChanged.connect(lambda _=0: (t.update(cordEnd=end.currentData()), self._changed()))
+        sec.add("Cord leaves the", end)
+        if c["cord"] == "well":
+            pl = QComboBox()
+            for k, lab in TT.CORD_PLACES:
+                pl.addItem(lab, k)
+            pl.setCurrentIndex([k for k, _ in TT.CORD_PLACES].index(c["cordPlace"]))
+            pl.currentIndexChanged.connect(lambda _=0: (t.update(cordPlace=pl.currentData()), self._changed()))
+            sec.add("Well goes", pl)
+            auto = TT.well_size(doc, b, t, dict(c, cordWellD=None, cordWellDepth=None), o)
+            wd = LenEdit(doc, t.get("cordWellD"), placeholder_mm=round(auto[0], 1))
+            wd.setToolTip("How wide the cord well is. Leave it blank to size it to the cord.")
+            wd.committed.connect(edit(lambda v: t.update(cordWellD=v)))
+            sec.add("Well across", wd)
+            wdp = LenEdit(doc, t.get("cordWellDepth"), placeholder_mm=round(auto[1], 1))
+            wdp.setToolTip("How deep the cord well is. Leave it blank for PackIT's choice.")
+            wdp.committed.connect(edit(lambda v: t.update(cordWellDepth=v)))
+            sec.add("Well depth", wdp)
+            sec.note("A coiled cord takes about %s times its own volume, so this cord needs about %s across "
+                     "and %s deep. The well has a finger scoop on its rim." % (
+                         ("%g" % TT.COIL), M.with_unit(d, auto[0]), M.with_unit(d, auto[1])))
+        else:
+            sec.note("The cord runs in a channel to the shared cord bay. Choose the bay's edge under The bin.")
+        sh = o[0] if o else None
+        if sh is not None:
+            keep = QPushButton("Use these cord settings whenever I add this tool")
+            keep.setToolTip("Saves the cord settings with the tool in My tools, so the next holder or tray it goes "
+                            "into gets them too")
+            keep.clicked.connect(lambda _=False: self._keep_cord(sh, c))
+            sec.add(None, keep)
+
+    def _keep_cord(self, sh, c):
+        dfl = dict(sh.get("defaults") or {})
+        dfl.update({k: c[k] for k in ("cord", "cordLen", "cordDia", "cordEnd", "cordPlace")})
+        new = dict(sh, defaults=dfl)
+        tools = self.wdoc.d.setdefault("tools", {})
+        tools[sh["id"]] = copy.deepcopy(new)
+        if TL.find(sh["id"]) is not None:
+            try:
+                TL.save({k: v for k, v in new.items() if not k.startswith("_")})
+            except Exception:
+                traceback.print_exc()
+            self._fill_lib()
+        self._changed()
+
     def _edit_cutout(self, sh):
         from .cutout_editor import CutoutEditor
         in_lib = TL.find(sh["id"]) is not None
@@ -521,6 +617,7 @@ class TrayEditor(QDialog):
                 elif share > 0.01:
                     sec.note("The scan has no underside under %d%% of this tool, so the pocket goes straight down "
                              "to its floor there." % round(share * 100))
+                self._cord_rows(sec, doc, d, b, t, o, edit)
                 cut = QPushButton("Edit cutout…" + ("  (edited)" if TS.is_edited(sh) else ""))
                 cut.setToolTip("Fill gaps in the outline, smooth or straighten it, paint out stray bits of scan, "
                                "and choose how the pocket floor follows the tool's underside")
@@ -600,6 +697,29 @@ class TrayEditor(QDialog):
             cw.committed.connect(edit(lambda v: b["tray"].update(channelW=v or 22.0)))
             sec.add("Width", cw)
             sec.note("A trough across the bin, down to the floor, so fingers can get under the tools.")
+        bs = TT.bay_size(doc, b)
+        if bs:
+            be = QComboBox()
+            for k, lab in TT.BAY_EDGES:
+                be.addItem(lab, k)
+            be.setCurrentIndex([k for k, _ in TT.BAY_EDGES].index(st["bayEdge"]) if st["bayEdge"] in
+                               dict(TT.BAY_EDGES) else 0)
+            be.setToolTip("The edge of the bin the shared cord bay runs along")
+            be.currentIndexChanged.connect(lambda _=0: (b["tray"].update(bayEdge=be.currentData()), self._changed()))
+            sec.add("Cord bay along", be)
+            st_auto = dict(st, bayW=None, bayDepth=None)
+            auto = TT.bay_size(doc, dict(b, tray=st_auto))
+            bw = LenEdit(doc, st.get("bayW"), placeholder_mm=round(auto[0], 1))
+            bw.setToolTip("How far the cord bay reaches in from the edge. Leave it blank to size it to the cords.")
+            bw.committed.connect(edit(lambda v: b["tray"].update(bayW=v)))
+            sec.add("Bay width", bw)
+            bd = LenEdit(doc, st.get("bayDepth"), placeholder_mm=round(auto[1], 1))
+            bd.setToolTip("How deep the cord bay is. Leave it blank for PackIT's choice.")
+            bd.committed.connect(edit(lambda v: b["tray"].update(bayDepth=v)))
+            sec.add("Bay depth", bd)
+            n = len(TT.bay_tools(doc, b))
+            sec.note("One bay holds the cords of %d tool%s. Each tool's cord runs to it in a channel." %
+                     (n, "" if n == 1 else "s"))
         lay.addWidget(sec)
 
         sec = Section("Heights", key="tray-heights")

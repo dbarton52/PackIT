@@ -918,7 +918,8 @@ class BinsWindow(QMainWindow):
     def tray_outlines(self, b):
         """[(pocket rings, grab rings)] for drawing a tray on the plan, cached."""
         key = repr((b["id"], b["w"], b["d"], b.get("tools"), TT.settings(b),
-                    [TS.shape_hash(TT.shape(self.doc, t["ref"]) or {}) for t in b.get("tools") or []]))
+                    [(TS.shape_hash(TT.shape(self.doc, t["ref"]) or {}), (TT.shape(self.doc, t["ref"]) or {}).get("defaults"))
+                     for t in b.get("tools") or []]))
         hit = self._outlines.get(key)
         if hit is None:
             hit = []
@@ -932,6 +933,9 @@ class BinsWindow(QMainWindow):
                     continue
                 ring = lambda cs: [[(float(x), float(y)) for x, y in r] for r in cs.to_polygons()] if cs is not None else []
                 hit.append((ring(p), ring(g)))
+            br = TT.bay_rect(self.doc, b)
+            if br:
+                hit.append(([], [[(br[0], br[1]), (br[2], br[1]), (br[2], br[3]), (br[0], br[3])]]))
             if len(self._outlines) > 64:
                 self._outlines.clear()
             self._outlines[key] = hit

@@ -4,8 +4,13 @@ A tray is any Gridfinity or flat bin whose "tools" list is not empty:
 
   b["tools"] = [{"ref": shape id, "x", "y": centre in the bin (mm, from its front-left
                  corner), "rot": degrees, "mirror": bool, "sink": mm or None,
-                 "clearance": mm or None, "grab": None or a toolshape.GRABS key}]
+                 "clearance": mm or None, "grab": None or a toolshape.GRABS key,
+                 cord settings (CORD_DEFAULTS keys; None = the tool's own default)}]
   b["tray"]  = tray settings (TRAY_DEFAULTS)
+
+A corded tool can have its own cord well (a round, deep pocket with a finger scoop, joined to the
+tool's pocket by a channel where the cord leaves the tool), or share one cord bay along an edge of
+the tray with the other corded tools.
 
 The tool shapes themselves live in doc.d["tools"] (a copy of each library tool the
 layout uses), so a layout file opens the same on any computer.
@@ -32,7 +37,25 @@ WALL_MODES = [("clear", "Tall enough to stack another bin on top"), ("flush", "L
 TOPS = [("own", "Each tool sinks by its own amount"), ("level", "Line up the tool tops")]
 CHANNELS = [("none", "None"), ("x", "Left to right"), ("y", "Front to back")]
 TRAY_DEFAULTS = {"walls": "clear", "wallH": None, "tops": "own", "protrude": None,
-                 "channel": "none", "channelPos": None, "channelW": 22.0}
+                 "channel": "none", "channelPos": None, "channelW": 22.0,
+                 "bayEdge": "back", "bayW": None, "bayDepth": None}
+
+# cords
+CORD_MODES = [("none", "None"), ("well", "Own cord well"), ("bay", "Shared cord bay")]
+CORD_PRESETS = [("light", "Light: 6 ft, 5 mm thick (soldering iron, glue gun)", 1828.8, 5.0),
+                ("medium", "Medium: 6 ft, 7 mm thick (drill, jigsaw, sander)", 1828.8, 7.0),
+                ("heavy", "Heavy-duty: 10 ft, 9 mm thick (grinder, circular saw)", 3048.0, 9.0)]
+CORD_ENDS = [("a", "Left end"), ("b", "Right end")]
+CORD_PLACES = [("end", "Past the end the cord leaves"), ("side_a", "Beside the tool, one side"),
+               ("side_b", "Beside the tool, other side")]
+BAY_EDGES = [("back", "Back"), ("front", "Front"), ("left", "Left"), ("right", "Right")]
+CORD_DEFAULTS = {"cord": "none", "cordLen": 1828.8, "cordDia": 7.0, "cordEnd": "b", "cordPlace": "end",
+                 "cordWellD": None, "cordWellDepth": None}
+CORD_KEYS = tuple(CORD_DEFAULTS)
+COIL = 2.5              # a loosely coiled cord takes about 2.5 times its own volume
+WELL_GAP = 6.0          # channel length between a tool's pocket and its own well
+CH_LEAD = 2.0           # web between a channel's bend and the tool's pocket
+SCOOP_R = 11.0          # finger scoop on the rim of a cord well
 
 
 def is_tray(b):
@@ -132,15 +155,239 @@ def grab_cs(sh, clr, grab):
     return None
 
 
-def footprint(doc, b, t, with_grab=True):
-    """(pocket, grab) CrossSections of a placed tool in bin coordinates (grab may be None)."""
+def footprint(doc, b, t, with_grab=True, bay_leg=True):
+    """(pocket, grab) CrossSections of a placed tool in bin coordinates (grab may be None).
+    The grab part includes the tool's cord well and channel, if it has them."""
     o = tool_opts(doc, b, t)
     if o is None:
         return None, None
     sh, clr, sink, grab, _ = o
     pocket = placed(outline_cs(sh, clr), t)
-    g = grab_cs(sh, clr, grab) if with_grab else None
-    return pocket, (placed(g, t) if g is not None else None)
+    if not with_grab:
+        return pocket, None
+    g = grab_cs(sh, clr, grab)
+    g = placed(g, t) if g is not None else None
+    for part in cord_parts(doc, b, t, bay_leg=bay_leg):
+        g = part["cs"] if g is None else g + part["cs"]
+    return pocket, g
+
+
+# ------------------------------------------------------------------ cords
+def cord(doc, t):
+    """The tool's cord settings: its own, else the saved tool's defaults, else CORD_DEFAULTS."""
+    sh = shape(doc, t["ref"]) or {}
+    dfl = sh.get("defaults") or {}
+    c = {}
+    for k, v in CORD_DEFAULTS.items():
+        if t.get(k) is not None:
+            c[k] = t[k]
+        elif dfl.get(k) is not None:
+            c[k] = dfl[k]
+        else:
+            c[k] = v
+    if c["cord"] not in dict(CORD_MODES):
+        c["cord"] = "none"
+    if c["cordEnd"] not in dict(CORD_ENDS):
+        c["cordEnd"] = "b"
+    if c["cordPlace"] not in dict(CORD_PLACES):
+        c["cordPlace"] = "end"
+    c["cordLen"] = max(100.0, float(c["cordLen"]))
+    c["cordDia"] = max(2.0, min(25.0, float(c["cordDia"])))
+    return c
+
+
+def preset_of(c):
+    """The CORD_PRESETS key that matches a cord's length and thickness, or None (custom)."""
+    for k, _, L, dia in CORD_PRESETS:
+        if abs(c["cordLen"] - L) < 1.0 and abs(c["cordDia"] - dia) < 0.05:
+            return k
+    return None
+
+
+def coil_volume(c):
+    """mm³ a loosely coiled cord fills."""
+    return COIL * math.pi * (c["cordDia"] / 2) ** 2 * c["cordLen"]
+
+
+def default_cord_depth(dia):
+    return min(max(5.0 * dia, 20.0), 40.0)
+
+
+def channel_width(c):
+    return max(5.0, c["cordDia"] + 2.0)
+
+
+def well_size(doc, b, t, c=None, o=None):
+    """(diameter, depth) of a tool's own cord well, in mm. The well is at least as deep as the tool's
+    pocket (it's free depth: the holder is that thick anyway) and wide enough for the coil, never
+    tighter than about ten times the cord's thickness across."""
+    c = c or cord(doc, t)
+    o = o or tool_opts(doc, b, t)
+    pocket = (o[2] + o[1]) if o else 0.0
+    depth = float(c["cordWellDepth"]) if c.get("cordWellDepth") else max(default_cord_depth(c["cordDia"]), pocket)
+    depth = max(5.0, min(depth, 80.0))
+    dmin = max(40.0, 10.0 * c["cordDia"])
+    area = coil_volume(c) / depth
+    D = float(c["cordWellD"]) if c.get("cordWellD") else max(dmin, math.sqrt(4.0 * area / math.pi))
+    return max(10.0, D), depth
+
+
+def _stadium(pts, r):
+    """Round-ended strip along a polyline (tool or bin frame), as a CrossSection."""
+    m3d = _cs()
+    out = m3d.CrossSection()
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        seg = (m3d.CrossSection.circle(r, 32).translate((ax, ay)) +
+               m3d.CrossSection.circle(r, 32).translate((bx, by))).hull()
+        out = out + seg
+    return out
+
+
+def _place_pt(t, x, y):
+    """A point from the tool frame to the bin (same as placed() for a CrossSection)."""
+    if t.get("mirror"):
+        y = -y
+    a = math.radians(float(t.get("rot") or 0.0))
+    ca, sa = math.cos(a), math.sin(a)
+    return x * ca - y * sa + float(t["x"]), x * sa + y * ca + float(t["y"])
+
+
+def _cord_layout(sh, clr, c, D):
+    """Where a cord leaves the tool and where its well goes, in the tool's own frame:
+    (start, bend, well centre or None, scoop centre or None). start is just inside the pocket at the
+    cord end; bend is just outside it."""
+    x0, y0, x1, y1 = _bbox(sh)
+    end = c["cordEnd"]
+    sgn = -1.0 if end == "a" else 1.0
+    xe = x0 if end == "a" else x1
+    yc = _end_centre(sh, end)
+    chw = channel_width(c)
+    start = (xe - sgn * 2.0, yc)
+    lead = clr + chw / 2 + CH_LEAD
+    bend = (xe + sgn * lead, yc)
+    if c["cord"] != "well":
+        return start, bend, None, None
+    R = D / 2
+    if c["cordPlace"] == "end":
+        cen = (xe + sgn * (clr + WELL_GAP + R), yc)
+        scoop = (cen[0] + sgn * (R - SCOOP_R * 0.35), cen[1])
+    else:
+        cx = xe + sgn * (lead + chw / 2 - R)
+        cy = (y1 + clr + WELL_GAP + R) if c["cordPlace"] == "side_a" else (y0 - clr - WELL_GAP - R)
+        cen = (cx, cy)
+        scoop = (cx - sgn * (R - SCOOP_R * 0.35), cy)
+    return start, bend, cen, scoop
+
+
+def cord_parts(doc, b, t, bay_leg=True):
+    """The cuts that hold a tool's cord, in bin coordinates: a list of
+    {"kind": "well" | "scoop" | "channel" | "leg", "cs": CrossSection, "depth": mm below the insert's top,
+     "bowl": (x, y, radius) for a well}. Empty for a tool without a cord."""
+    o = tool_opts(doc, b, t)
+    if o is None:
+        return []
+    c = cord(doc, t)
+    if c["cord"] == "none":
+        return []
+    m3d = _cs()
+    sh, clr, sink, _, _ = o
+    pocket_d = sink + clr
+    chw = channel_width(c)
+    ch_depth = min(pocket_d, max(c["cordDia"] + 3.0, 6.0))
+    parts = []
+    if c["cord"] == "well":
+        D, depth = well_size(doc, b, t, c, o)
+        start, bend, cen, scoop = _cord_layout(sh, clr, c, D)
+        path = [start, cen] if c["cordPlace"] == "end" else [start, bend, (bend[0], cen[1])]
+        parts.append({"kind": "channel", "cs": placed(_stadium(path, chw / 2), t), "depth": min(ch_depth, depth)})
+        wx, wy = _place_pt(t, *cen)
+        parts.append({"kind": "well", "cs": m3d.CrossSection.circle(D / 2, 96).translate((wx, wy)), "depth": depth,
+                      "bowl": (wx, wy, D / 2)})
+        sx, sy = _place_pt(t, *scoop)
+        parts.append({"kind": "scoop", "cs": m3d.CrossSection.circle(SCOOP_R, 48).translate((sx, sy)),
+                      "depth": depth * 0.6})
+        return parts
+    # shared bay: a channel out of the cord end, then straight to the bay
+    br = bay_rect(doc, b)
+    start, bend, _, _ = _cord_layout(sh, clr, c, 0.0)
+    parts.append({"kind": "channel", "cs": placed(_stadium([start, bend], chw / 2), t), "depth": ch_depth})
+    if br is not None and bay_leg:
+        p = _place_pt(t, *bend)
+        edge = settings(b)["bayEdge"]
+        x0, y0, x1, y1 = br
+        # straight towards the bay, stopping just inside it (no leg when the bend is in the bay already)
+        q = {"back": (p[0], max(p[1], y0 + 1.0)), "front": (p[0], min(p[1], y1 - 1.0)),
+             "left": (min(p[0], x1 - 1.0), p[1]), "right": (max(p[0], x0 + 1.0), p[1])}[edge]
+        if math.hypot(q[0] - p[0], q[1] - p[1]) > 0.01:
+            parts.append({"kind": "leg", "cs": _stadium([p, q], chw / 2), "depth": ch_depth})
+    return parts
+
+
+def cord_depth(doc, b, t):
+    """How deep the deepest cord cut for a tool goes below the insert's top (0 without a cord)."""
+    return max([p["depth"] for p in cord_parts(doc, b, t, bay_leg=False)] or [0.0])
+
+
+def bay_tools(doc, b):
+    return [t for t in b.get("tools") or [] if shape(doc, t["ref"]) and cord(doc, t)["cord"] == "bay"]
+
+
+def bay_size(doc, b, length=None):
+    """(width across, depth) of the shared cord bay in mm, or None when no tool uses it.
+    length: the bay's length along its edge (defaults to the bin's inside length on that edge)."""
+    ts = bay_tools(doc, b)
+    if not ts:
+        return None
+    st = settings(b)
+    cs = [cord(doc, t) for t in ts]
+    big = max(c["cordDia"] for c in cs)
+    depth = float(st["bayDepth"]) if st.get("bayDepth") else default_cord_depth(big)
+    depth = max(5.0, min(depth, 80.0))
+    if length is None:
+        inset = inner_inset(doc, b)
+        length = (b["w"] if st["bayEdge"] in ("back", "front") else b["d"]) - 2 * inset
+    length = max(10.0, length)
+    if st.get("bayW"):
+        W = float(st["bayW"])
+    else:
+        W = max(40.0, 8.0 * big, sum(coil_volume(c) for c in cs) / depth / length)
+    return W, depth
+
+
+def bay_rect(doc, b):
+    """(x0, y0, x1, y1) of the shared cord bay in bin coordinates, or None."""
+    bs = bay_size(doc, b)
+    if bs is None:
+        return None
+    W = bs[0]
+    inset = inner_inset(doc, b)
+    e = settings(b)["bayEdge"]
+    x0, y0, x1, y1 = inset, inset, b["w"] - inset, b["d"] - inset
+    if e == "back":
+        return x0, max(y0, y1 - W), x1, y1
+    if e == "front":
+        return x0, y0, x1, min(y1, y0 + W)
+    if e == "left":
+        return x0, y0, min(x1, x0 + W), y1
+    return max(x0, x1 - W), y0, x1, y1
+
+
+def tool_area(doc, b):
+    """(x0, y0, x1, y1): where pockets may go, inside the walls and clear of the cord bay."""
+    ins = inner_inset(doc, b) + EDGE_GAP
+    x0, y0, x1, y1 = ins, ins, b["w"] - ins, b["d"] - ins
+    br = bay_rect(doc, b)
+    if br is not None:
+        e = settings(b)["bayEdge"]
+        if e == "back":
+            y1 = br[1] - MIN_WEB
+        elif e == "front":
+            y0 = br[3] + MIN_WEB
+        elif e == "left":
+            x0 = br[2] + MIN_WEB
+        else:
+            x1 = br[0] - MIN_WEB
+    return x0, y0, x1, y1
 
 
 def channel_rect(doc, b):
@@ -188,6 +435,10 @@ def numbers(doc, b):
     _, meta = plans.bin_plan(spec)
     ft = meta["floor_top"]
     deep = max([o[2] + o[1] for o in tools] or [5.0])
+    deep = max([deep] + [cord_depth(doc, b, t) for t in b.get("tools") or [] if shape(doc, t["ref"])])
+    bs = bay_size(doc, b)
+    if bs:
+        deep = max(deep, bs[1])
     insert = ft + deep + UNDER
     prot = max([o[4] for o in tools] or [0.0])
     gf = b["kind"] == "gf"
@@ -230,9 +481,16 @@ def problems(doc, b):
     m3d = _cs()
     out = []
     tools = b.get("tools") or []
+
+    def box(r):
+        x0, y0, x1, y1 = r
+        return m3d.CrossSection([[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]) if x1 > x0 and y1 > y0 else m3d.CrossSection()
+
     inset = inner_inset(doc, b) + EDGE_GAP
-    inner = m3d.CrossSection([[(inset, inset), (b["w"] - inset, inset), (b["w"] - inset, b["d"] - inset),
-                               (inset, b["d"] - inset)]]) if b["w"] > 2 * inset and b["d"] > 2 * inset else m3d.CrossSection()
+    inner = box((inset, inset, b["w"] - inset, b["d"] - inset))
+    br = bay_rect(doc, b)
+    bay = box(br).offset(MIN_WEB - 0.01, m3d.JoinType.Round) if br else None
+    walls_in = box((inset - EDGE_GAP, inset - EDGE_GAP, b["w"] - inset + EDGE_GAP, b["d"] - inset + EDGE_GAP))
     fps = []
     for i, t in enumerate(tools):
         if shape(doc, t["ref"]) is None:
@@ -243,6 +501,8 @@ def problems(doc, b):
         fps.append(p)
         if (p - inner).area() > 0.5:
             out.append(("%s runs into the bin wall." % _name(doc, t), i))
+        elif bay is not None and (p ^ bay).area() > 0.5:
+            out.append(("%s runs into the cord bay." % _name(doc, t), i))
     half = MIN_WEB / 2
     grown = [p.offset(half - 0.01, m3d.JoinType.Round) if p is not None else None for p in fps]
     for i in range(len(tools)):
@@ -255,6 +515,30 @@ def problems(doc, b):
                 else:
                     out.append(("The wall between %s and %s is thinner than %s." % (
                         _name(doc, tools[i]), _name(doc, tools[j]), M.with_unit(doc.d, MIN_WEB)), i))
+    # cord wells and channels: inside the walls, clear of other tools' pockets
+    for i, t in enumerate(tools):
+        if fps[i] is None:
+            continue
+        parts = cord_parts(doc, b, t)
+        if not parts:
+            continue
+        what = "cord well" if cord(doc, t)["cord"] == "well" else "cord channel"
+        cut = m3d.CrossSection()
+        for part in parts:
+            cut = cut + part["cs"]
+        if (cut - walls_in).area() > 0.5:
+            out.append(("The %s for %s runs into the bin wall." % (what, _name(doc, t)), i))
+        if bay is not None and what == "cord well" and (cut ^ bay).area() > 0.5:
+            out.append(("The cord well for %s runs into the cord bay." % _name(doc, t), i))
+        for j in range(len(tools)):
+            if j == i or grown[j] is None:
+                continue
+            if (cut ^ grown[j]).area() > 0.5:
+                out.append(("The %s for %s runs into %s." % (what, _name(doc, t), _name(doc, tools[j])), i))
+        for part in parts:
+            if part["kind"] == "leg" and (part["cs"] ^ fps[i].offset(-1.0, m3d.JoinType.Round)).area() > 2.0:
+                out.append(("The cord channel for %s crosses its own pocket on the way to the cord bay. Turn the "
+                            "tool, or say the cord leaves from the other end." % _name(doc, t), i))
     n = numbers(doc, b)
     out += [(x, None) for x in n["notes"]]
     return out
@@ -282,8 +566,8 @@ def arrange(doc, b, gap=None):
     if not tools:
         return True, (b["w"], b["d"])
     gap = MIN_WEB + 2.4 if gap is None else gap
-    inset = inner_inset(doc, b) + EDGE_GAP
-    along_x = b["w"] >= b["d"]
+    ax0, ay0, ax1, ay1 = tool_area(doc, b)
+    along_x = (ax1 - ax0) >= (ay1 - ay0)
     items = []
     for t in tools:
         o = tool_opts(doc, b, t)
@@ -294,12 +578,15 @@ def arrange(doc, b, gap=None):
         rot = (0.0 if along_x else 90.0) if L >= W else (90.0 if along_x else 0.0)
         t["rot"] = rot
         bb = _rot_bbox(sh, clr, rot, t.get("mirror"), grab)
+        for part in cord_parts(doc, b, dict(t, x=0.0, y=0.0), bay_leg=False):
+            q = part["cs"].bounds()
+            bb = (min(bb[0], q[0]), min(bb[1], q[1]), max(bb[2], q[2]), max(bb[3], q[3]))
         pk = _rot_bbox(sh, clr, rot, t.get("mirror"))
         items.append((t, bb, pk))
     # longest first, rows across the long side
     key = (lambda it: -(it[1][2] - it[1][0])) if along_x else (lambda it: -(it[1][3] - it[1][1]))
     items.sort(key=key)
-    span = (b["w"] if along_x else b["d"]) - 2 * inset
+    span = (ax1 - ax0) if along_x else (ay1 - ay0)
     rows, used = [], []
     for it in items:                       # first fit, longest first
         L = (it[1][2] - it[1][0]) if along_x else (it[1][3] - it[1][1])
@@ -312,11 +599,11 @@ def arrange(doc, b, gap=None):
             rows.append([it])
             used.append(L)
     # place row by row; tools in a row share a band, each row as tall as its tallest footprint
-    c = inset
+    c = ay0 if along_x else ax0
     max_used = 0.0
     for row in rows:
         thick = max((it[1][3] - it[1][1]) if along_x else (it[1][2] - it[1][0]) for it in row)
-        a = inset
+        a = ax0 if along_x else ay0
         for t, bb, pk in row:
             if along_x:
                 t["x"] = a - bb[0]
@@ -326,17 +613,19 @@ def arrange(doc, b, gap=None):
                 t["y"] = a - bb[1]
                 t["x"] = c + thick / 2 - (bb[0] + bb[2]) / 2
                 a += bb[3] - bb[1] + gap
-        max_used = max(max_used, a - gap - inset)
+        max_used = max(max_used, a - gap - (ax0 if along_x else ay0))
         c += thick + gap
-    across = c - gap + inset
-    along = max_used + 2 * inset
-    need = (along, across) if along_x else (across, along)
-    # centre the block of rows in the bin
-    dx = (b["w"] - need[0]) / 2 if need[0] <= b["w"] else 0.0
-    dy = (b["d"] - need[1]) / 2 if need[1] <= b["d"] else 0.0
+    across = c - gap - (ay0 if along_x else ax0)
+    along = max_used
+    used_w, used_d = (along, across) if along_x else (across, along)
+    # centre the block of rows in the space for tools
+    room_w, room_d = ax1 - ax0, ay1 - ay0
+    dx = (room_w - used_w) / 2 if used_w <= room_w else 0.0
+    dy = (room_d - used_d) / 2 if used_d <= room_d else 0.0
     for t, _, _ in items:
         t["x"] += dx
         t["y"] += dy
+    need = (b["w"] - room_w + used_w, b["d"] - room_d + used_d)
     return need[0] <= b["w"] + 1e-6 and need[1] <= b["d"] + 1e-6, need
 
 
@@ -346,14 +635,28 @@ def needed_size(doc, b, margin=3.0):
     tools = b.get("tools") or []
     allcs = m3d.CrossSection()
     for t in tools:
-        p, g = footprint(doc, b, t)
+        p, g = footprint(doc, b, t, bay_leg=False)
         if p is not None:
             allcs = allcs + p + (g if g is not None else m3d.CrossSection())
     if allcs.is_empty():
         return None
     x0, y0, x1, y1 = allcs.bounds()
     inset = inner_inset(doc, b) + EDGE_GAP + margin
-    return (x1 - x0) + 2 * inset, (y1 - y0) + 2 * inset, (x0 + x1) / 2, (y0 + y1) / 2
+    w, d = (x1 - x0) + 2 * inset, (y1 - y0) + 2 * inset
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if bay_tools(doc, b):
+        # the cord bay goes along one edge, outside the tools
+        e = settings(b)["bayEdge"]
+        ii = inner_inset(doc, b)
+        W = bay_size(doc, b, length=(w if e in ("back", "front") else d) - 2 * ii)[0]
+        extra = W + MIN_WEB - EDGE_GAP           # the margin stays on the bay side too
+        if e in ("back", "front"):
+            d += extra
+            cy += extra / 2 if e == "back" else -extra / 2
+        else:
+            w += extra
+            cx += extra / 2 if e == "right" else -extra / 2
+    return w, d, cx, cy
 
 
 def size_to_tools(doc, b):
@@ -443,16 +746,16 @@ def place_free(doc, b, t):
         p, _ = footprint(doc, b, o, with_grab=False)
         if p is not None:
             others = others + p.offset(MIN_WEB, m3d.JoinType.Round)
-    ins = inner_inset(doc, b) + EDGE_GAP
+    ax0, ay0, ax1, ay1 = tool_area(doc, b)
     p0, _ = footprint(doc, b, dict(t, x=0.0, y=0.0), with_grab=False)
     if p0 is None:
         return False
     bx0, by0, bx1, by1 = p0.bounds()
-    xs = [b["w"] / 2] + [ins - bx0 + k * 2.0 for k in range(int(b["w"] / 2))]
-    ys = [b["d"] - ins - by1 - k * 2.0 for k in range(int(b["d"] / 2))]
+    xs = [b["w"] / 2] + [ax0 - bx0 + k * 2.0 for k in range(int(b["w"] / 2))]
+    ys = [ay1 - by1 - k * 2.0 for k in range(int(b["d"] / 2))]
     for y in ys:
         for x in xs:
-            if x + bx0 < ins - 1e-6 or x + bx1 > b["w"] - ins + 1e-6 or y + by0 < ins - 1e-6:
+            if x + bx0 < ax0 - 1e-6 or x + bx1 > ax1 + 1e-6 or y + by0 < ay0 - 1e-6:
                 continue
             if (p0.translate((x, y)) ^ others).area() < 0.01:
                 t["x"], t["y"] = x, y
@@ -498,4 +801,7 @@ def svg(doc, b):
     ch = channel_rect(doc, b)
     if ch:
         items.append(([[(ch[0], ch[1]), (ch[2], ch[1]), (ch[2], ch[3]), (ch[0], ch[3])]], "#1565c0"))
+    br = bay_rect(doc, b)
+    if br:
+        items.append(([[(br[0], br[1]), (br[2], br[1]), (br[2], br[3]), (br[0], br[3])]], "#1565c0"))
     return T.svg(items, size=(b["w"], b["d"]), title=b.get("label") or "Tool tray")

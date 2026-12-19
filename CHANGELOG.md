@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.0
+
+- **Room for power cords.** Select a corded tool in a tool tray (or in **Arrange tools and pockets…** for a shaped holder in a tool box) and choose where its cord goes under **Cord**:
+  - **Own cord well**: a round, deep pocket beside the tool, joined to the tool's pocket by a channel where the cord leaves it, so the cord isn't kinked and tool and cord lift out together. It has a rounded floor and a finger scoop on its rim. Put it past the end the cord leaves, or beside the tool on either side.
+  - **Shared cord bay**: one long well along an edge of the bin (back, front, left or right; choose it under **The bin**) for the cords of several tools. Each tool's cord runs to it in a channel.
+  - Pick a cord size (light 6 ft × 5 mm, medium 6 ft × 7 mm, heavy-duty 10 ft × 9 mm) or type the length and thickness. Length fields take feet and metres too: `6 ft`, `1.8m`. The well or bay is sized from the cord (a loose coil takes about 2.5 times the cord's own volume), and you can type its size instead.
+  - The bin or holder gets deeper if a well needs it. **Arrange** and **Size the bin to the tools** leave room for wells and the bay, and the checks flag a well or channel that runs into a wall, the bay or another tool.
+  - **Use these cord settings whenever I add this tool** saves them with the tool in My tools.
+
 ## 2.5.0
 
 - **Fixed: scans that are open at the bottom left an island in the pocket.** A scanner rarely sees the side a tool rests on, so the scan has no bottom. PackIT made the pocket floor follow the lowest surface it found, which under an open scan is the tool's top, so the pocket was cut round the outline but not inside it. Now PackIT checks which way each part of the scan faces: where it caught the underside, the pocket still cups it; where it didn't, the pocket goes straight down to its floor. Tools you saved before are fixed too, as soon as their pocket is cut, with no rescanning. **Add a tool from a 3D scan** shows the spots with no underside in orange.

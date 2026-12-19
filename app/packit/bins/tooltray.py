@@ -461,6 +461,19 @@ def place_free(doc, b, t):
     return False
 
 
+def replace_shape(doc, new, bins=None):
+    """Put an edited tool shape in the layout, moving each pocket for it so the tool stays where it was
+    (an edit can re-centre the shape). bins: the bins to fix up, or every bin in the layout."""
+    tools = doc.d.setdefault("tools", {})
+    old = tools.get(new["id"])
+    if old is not None:
+        for bb in (bins if bins is not None else doc.all_bins()):
+            for t in bb.get("tools") or []:
+                if t.get("ref") == new["id"]:
+                    T.keep_in_place(t, old, new)
+    tools[new["id"]] = copy.deepcopy(new)
+
+
 def prune_shapes(doc):
     """Drop tool shapes no bin uses any more (keeps layout files small)."""
     used = {t["ref"] for bb in doc.all_bins() for t in bb.get("tools") or []}

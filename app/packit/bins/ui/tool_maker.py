@@ -37,12 +37,14 @@ class ShapePreview(QWidget):
         self._img = None
         if shape is not None:
             try:
-                b, t, m, *_ = TS.grids(shape)
+                _, t, m, *_ = TS.grids(shape)
+                b, miss = TS.floor_map(shape)
                 h = float(np.nanmax(t)) if m.any() else 1.0
                 v = np.where(m, 255 - np.clip(b / max(h, 1e-6), 0, 1) * 170, 0).astype(np.uint8)[::-1].copy()
                 a = np.where(m[::-1], 255, 0).astype(np.uint8)
-                rgba = np.dstack([(v * 0.72).astype(np.uint8), (v * 0.84).astype(np.uint8),
-                                  (v * 0.76).astype(np.uint8), a]).astype(np.uint8)
+                rgba = np.dstack([np.where(miss[::-1], 236, v * 0.72).astype(np.uint8),
+                                  np.where(miss[::-1], 146, v * 0.84).astype(np.uint8),
+                                  np.where(miss[::-1], 60, v * 0.76).astype(np.uint8), a]).astype(np.uint8)
                 rgba = np.ascontiguousarray(rgba)
                 self._img = QImage(rgba.data, rgba.shape[1], rgba.shape[0], rgba.shape[1] * 4,
                                    QImage.Format_RGBA8888).copy()
@@ -72,7 +74,7 @@ class ShapePreview(QWidget):
         f.setPointSizeF(8.5)
         p.setFont(f)
         p.setPen(QColor(C["ink2"]))
-        p.drawText(QPointF(12, 18), "From above (darker = deeper underneath)   %.1f × %.1f mm" % (L, Wd))
+        p.drawText(QPointF(12, 18), "From above (darker = deeper underneath, orange = no underside in the scan)   %.1f × %.1f mm" % (L, Wd))
         p.drawText(QPointF(12, top_r.bottom() + 16), "From the side   %.1f mm tall" % Hh)
         cx, cy = top_r.center().x(), top_r.center().y()
         if self._img is not None:
@@ -85,7 +87,8 @@ class ShapePreview(QWidget):
         p.setPen(QPen(QColor("#1b2226"), 1.2))
         p.drawPath(TL.outline_path(sh["outline"], to))
         # side view: lowest underside and highest top along the length
-        b, t, m, x0, y0, res = TS.grids(sh)
+        _, t, m, x0, y0, res = TS.grids(sh)
+        b, _ = TS.floor_map(sh)
         cols = m.any(axis=0)
         if cols.any():
             xs = x0 + np.arange(m.shape[1]) * res
@@ -184,7 +187,8 @@ class ScanToolDialog(_MakerBase):
         self.preview = ShapePreview()
         body.addWidget(self.preview, 3)
         side = QVBoxLayout()
-        side.addWidget(_hint("PackIT reads only the tool's underside, so the scan doesn't need to be closed. "
+        side.addWidget(_hint("The scan doesn't need to be closed. Where it caught the tool's underside, the pocket "
+                             "follows it; where it's open at the bottom, the pocket goes straight down to its floor. "
                              "Crop the turntable and table out in Creality Scan before exporting."))
         g = QGridLayout()
         flat = QPushButton("Lay flat")
@@ -228,6 +232,11 @@ class ScanToolDialog(_MakerBase):
         row.addWidget(QLabel("mm"))
         side.addLayout(row)
         side.addWidget(_hint("Measure the tool with calipers and type it here; the scan is scaled to match."))
+        self.cut_btn = QPushButton("Edit cutout…")
+        self.cut_btn.setToolTip("Fill gaps in the outline, smooth or straighten it, paint out stray bits of scan, "
+                                "and choose how the pocket floor follows the underside")
+        self.cut_btn.clicked.connect(self._edit_cutout)
+        side.addWidget(self.cut_btn)
         side.addStretch(1)
         self.names = NameRow()
         side.addWidget(self.names)
@@ -363,11 +372,24 @@ class ScanToolDialog(_MakerBase):
                 else:
                     self.shape = TS.resized(sh, k)
                     self.shape["source"]["scale"] = round(k, 5)
+            cut = getattr(self, "_cut", None)
+            if cut:
+                edits, dfl, key = cut
+                if key != self._cut_key():
+                    edits = dict(edits, paint=[])         # brush strokes were for the scan as it lay before
+                    self._cut = (edits, dfl, self._cut_key())
+                self.shape = TS.edited(self.shape, edits)
+                self.shape["defaults"] = dict(dfl)
             L, W, H = self.shape["size"]
             self.preview.set_shape(self.shape)
             if not self.status.text().startswith("That measurement"):
-                self._say("%.1f × %.1f × %.1f mm. Use the turn buttons if it isn't lying the way it sits in a "
-                          "drawer." % (L, W, H))
+                msg = "%.1f × %.1f × %.1f mm. Use the turn buttons if it isn't lying the way it sits in a drawer." % (
+                    L, W, H)
+                share = TS.open_bottom_share(self.shape) if TS.floor_mode(self.shape) == "scan" else 0.0
+                if share > 0.01:
+                    msg += (" The scan has no underside under %d%% of the tool (orange), so its pocket goes straight "
+                            "down there." % round(share * 100))
+                self._say(msg)
         except Exception as e:
             traceback.print_exc()
             self.shape = None
@@ -375,6 +397,20 @@ class ScanToolDialog(_MakerBase):
             self._say(str(e), True)
         finally:
             QApplication.restoreOverrideCursor()
+
+    def _cut_key(self):
+        return (np.round(self.R, 6).tobytes(), self.meas.text(), self.which.currentText(), self.holes.isChecked(),
+                self.round.isChecked())
+
+    def _edit_cutout(self):
+        if self.shape is None:
+            self._say("Load a scan first.", True)
+            return
+        from .cutout_editor import CutoutEditor
+        dlg = CutoutEditor(self, self.doc, self.shape)
+        if dlg.exec() and dlg.result is not None:
+            self._cut = (TS.edits_of(dlg.result), TS.defaults(dlg.result), self._cut_key())
+            self._rebuild()
 
     def _save(self):
         if self.shape is None:

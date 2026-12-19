@@ -1058,7 +1058,8 @@ PIKA = [
          s_open_scan, 4.6),
     Step("Load the scan file",
          "Press <b>Load scan…</b> and pick the STL you exported. PackIT shows the tool from above and from the "
-         "side.<br><br>It reads only the tool's underside, which is what the pocket needs to fit.", s_load_scan, 5.5),
+         "side.<br><br>The scan can be open at the bottom: where it has no underside (orange), the pocket goes "
+         "straight down. <b>Edit cutout…</b> fills gaps or erases stray bits.", s_load_scan, 5.5),
     Step("Turn it so it lies flat",
          "Press <b>Lay flat</b> to rest the tool the way it lies on a table, long side left to right.<br><br>"
          "If you see the tool upside down, press <b>Upside down</b>. The <b>X 90°</b> and <b>Y 90°</b> buttons "

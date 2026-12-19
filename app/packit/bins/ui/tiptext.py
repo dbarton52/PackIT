@@ -5,7 +5,7 @@ from ...ui import tips
 
 # the windows these tips belong to, so they don't change what the same words mean in a tool box insert
 BINS_WINDOWS = ("BinsWindow", "BinEditor", "TrayEditor", "ScanToolDialog", "PhotoToolDialog", "TemplateToolDialog",
-                "BinsExportDialog", "CustomBinGuide")
+                "BinsExportDialog", "CustomBinGuide", "CutoutEditor")
 
 _LEN = " Type a number, a fraction such as 4 3/4, or add mm or in."
 

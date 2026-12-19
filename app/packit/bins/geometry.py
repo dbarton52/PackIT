@@ -393,7 +393,7 @@ def tool_pocket(doc, b, t, n):
     z_top = n["insert"] + 0.5
     cs = TT.outline_cs(sh, clr)
     prism = m3d.Manifold.extrude(cs, z_top - (z_floor - clr - 0.6)).translate((0, 0, z_floor - clr - 0.6))
-    if sh.get("flat"):
+    if TS.floor_mode(sh) == "flat":
         cav = m3d.Manifold.extrude(cs, z_top - z_floor).translate((0, 0, z_floor))
     else:
         bm, mm, gx0, gy0, res = TS.cut_grids(sh)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0
+
+- **Fixed: scans that are open at the bottom left an island in the pocket.** A scanner rarely sees the side a tool rests on, so the scan has no bottom. PackIT made the pocket floor follow the lowest surface it found, which under an open scan is the tool's top, so the pocket was cut round the outline but not inside it. Now PackIT checks which way each part of the scan faces: where it caught the underside, the pocket still cups it; where it didn't, the pocket goes straight down to its floor. Tools you saved before are fixed too, as soon as their pocket is cut, with no rescanning. **Add a tool from a 3D scan** shows the spots with no underside in orange.
+- **Edit cutout.** Select a tool in a tool tray (or a shaped holder in a tool box) and press **Edit cutout…**, or right-click a tool in My tools. Without touching the scan you can:
+  - choose the **pocket floor**: follow the underside, or flat;
+  - **fill gaps** in the outline, **smooth** a ragged edge, and **straighten** sides so they print as long straight runs;
+  - **keep only the largest piece**, which drops stray specks of turntable;
+  - **erase** or **add** with a brush, to take out a bit of scan or put back what it missed;
+  - set the pocket's starting **depth**, **clearance** and **finger room**.
+  Every edit is made again from the scan as it came in, so you can change or undo it later (**Back to the scan as it came in**). Pockets for the tool stay where you put them. **Add a tool from a 3D scan** has the same button, so you can tidy a scan before saving it.
+
 ## 2.4.1
 
 - **Fixed: PackIT could close when you changed a bin's size after adding tools.** Typing a new width or depth rebuilt the side panel while the field you typed in was still being used, which can crash on Windows. Panels are now swapped out safely. This also covers every other field and list in the bin panel, the tool tray editor, the bin editor and the holder panel.

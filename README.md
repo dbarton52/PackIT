@@ -65,12 +65,14 @@ New to this? Press **Custom tool bin…** under Tool trays (or **Tools > Custom 
 
 Add a tool from the **Tools** menu (or **Add a tool…** in the bin list) in one of three ways:
 
-- **From a 3D scan.** Load an STL, OBJ, 3MF or PLY in millimetres. The scan doesn't need to be closed: PackIT reads only the tool's underside, so you can even scan just that side. **Lay flat** sets it down the way it rests on a table, and **Check a size** rescales it to a caliper reading.
+- **From a 3D scan.** Load an STL, OBJ, 3MF or PLY in millimetres. The scan doesn't need to be closed. Where it caught the tool's underside the pocket follows it, so you can even scan just that side; where it's open at the bottom (most turntable and phone scans), the pocket goes straight down to its floor. Those spots show orange. **Lay flat** sets it down the way it rests on a table, and **Check a size** rescales it to a caliper reading.
   If the scan comes in pointing the wrong way, press **Orient by clicking faces…**: click a face you know, such as the striking end of a nail set, and say which way it points. For a tool that is round all along, tick **Round tool: rebuild it from its axis**; PackIT finds its centre line, measures it all along, and fills in the side the scanner couldn't see.
 - **From photos.** Print the marker sheet (**Tools > Print the marker sheet…**) at 100% and check its line measures 100 mm. Lay the tool between the dashed lines (long tools can lie across two pages taped end to end) and photograph it straight down. The markers set the true size. Add a second photo with the tool rolled onto its side, underside toward the sheet's bottom edge, and the pocket follows its side profile; or just type a thickness. One photo can hold a whole set of wrenches.
 - **From measurements.** Pick a screwdriver, nut driver, socket, bit, pen, chisel, hex key, wrench or flat tool and type a few caliper numbers. Fill in a row per tool to add a whole set at once.
 
 Drag a tool from **My tools** onto the drawer for a tray sized to it, or onto an existing tray to add it. Double-click a tray to place, turn and mirror tools, set how deep each sinks and its clearance, and add finger notches, a finger dip at one end, or a finger channel across the bin. **Arrange** packs the tools; **Size the bin to the tools** grows the bin (in whole Gridfinity units). Walls between pockets thinner than 1.6 mm are flagged.
+
+**Edit cutout…** (select a tool in the tray, or right-click it in My tools) tidies a tool's cutout without touching the scan: choose a flat floor or one that follows the underside, fill gaps in the outline, smooth or straighten it, keep only the largest piece, erase or add with a brush, and set the pocket's starting depth, clearance and finger room. Edits can be changed or undone later.
 
 Tools stick up above the insert. Choose **Outer walls: tall enough to stack** and the walls rise so another bin can sit on top without touching them, or **Low** to leave them open. Pocket outlines export as SVG (from the tray or a single tool) for Fusion 360.
 

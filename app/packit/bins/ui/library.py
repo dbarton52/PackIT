@@ -88,6 +88,7 @@ class LibItem(QFrame):
         h = self.panel.host
         m = QMenu(self)
         m.addAction("Rename…", lambda: h.rename_tool(self.shape))
+        m.addAction("Edit cutout…", lambda: h.edit_tool_cutout(self.shape))
         m.addAction("Export outline as SVG…", lambda: h.export_tool(self.shape, "svg"))
         m.addAction("Export tool file…", lambda: h.export_tool(self.shape, "bintool"))
         m.addSeparator()

@@ -242,6 +242,7 @@ class LibraryPanel(QWidget):
         """The saved tools (the same library the drawers of bins use), each as a holder whose pocket
         follows the tool's underside."""
         from .. import shaped
+        from ..bins import toolshape as TS
         from ..bins.ui import tool_library as TL
         self._group(lay, "My tools: shaped pockets")
         try:
@@ -250,7 +251,7 @@ class LibraryPanel(QWidget):
             tools = []
         cache = self.__dict__.setdefault("_shaped", {})
         for sh in tools:
-            k = (sh["id"], sh.get("name"), doc.d["units"])
+            k = (sh["id"], sh.get("name"), doc.d["units"], TS.shape_hash(sh))
             if k not in cache:
                 try:
                     cache[k] = shaped.lib_entry(sh, doc.d["units"])

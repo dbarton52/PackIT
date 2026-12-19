@@ -102,6 +102,13 @@ def states(app):
         app.processEvents()
         out += missing(d, cls.__name__)
         d.close()
+    from packit.bins.ui.cutout_editor import CutoutEditor
+    sh = next(iter(w.doc.d.get("tools").values()))
+    d = CutoutEditor(w, w.doc, sh, note="A note")
+    d.show()
+    app.processEvents()
+    out += missing(d, "cutouteditor")
+    d.close()
     from packit.bins.ui import dialogs as D
     d = D.BinsExportDialog(w, w.doc, QSettings("PackITAudit", "x"), True, {"unique": 3})
     d.show()

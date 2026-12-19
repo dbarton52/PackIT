@@ -34,6 +34,7 @@ EMPTY = 65535
 GRABS = [("notches", "Finger notches on both sides"), ("end_a", "Finger dip at the left end"),
          ("end_b", "Finger dip at the right end"), ("none", "None")]
 DEFAULTS = {"clearance": 0.6, "sinkPct": 50.0, "grab": "notches"}
+FLOORS = [("scan", "Follow the underside"), ("flat", "Flat floor")]
 CATEGORIES = ["Screwdrivers", "Pliers", "Wrenches", "Sockets and bits", "Hex keys", "Measuring", "Cutting",
               "Electrical", "Other"]
 
@@ -57,7 +58,7 @@ def new_id():
 
 
 def shape_hash(shape):
-    keys = ("bottom", "top", "outline", "nx", "ny", "x0", "y0", "res", "flat")
+    keys = ("bottom", "top", "outline", "nx", "ny", "x0", "y0", "res", "flat", "floor", "nounder")
     h = hashlib.sha1(json.dumps([shape.get(k) for k in keys], sort_keys=True).encode()).hexdigest()
     return h[:16]
 
@@ -180,7 +181,7 @@ def _spread(a, valid, iters=400):
 
 # ------------------------------------------------------------------ assembling a shape
 def from_maps(name, bottom, top, mask, x0, y0, res, source, outline=None, flat=False, category="Other",
-              holes=False, extra=None):
+              holes=False, extra=None, nounder=None):
     """Normalise height maps into a stored tool shape: crop, centre, lowest point at z = 0."""
     if not mask.any():
         raise ValueError("No tool was found.")
@@ -192,6 +193,12 @@ def from_maps(name, bottom, top, mask, x0, y0, res, source, outline=None, flat=F
     mask = mask[j0:j1, i0:i1]
     bottom = np.where(mask, bottom[j0:j1, i0:i1], np.nan).astype(np.float32)
     top = np.where(mask, top[j0:j1, i0:i1], np.nan).astype(np.float32)
+    if nounder is not None:
+        # no underside caught here: the pocket goes straight down to the tool's lowest point
+        nounder = nounder[j0:j1, i0:i1] & mask
+        bottom = np.where(nounder, np.nanmin(bottom), bottom).astype(np.float32)
+        if not nounder.any():
+            nounder = None
     x0, y0 = x0 + i0 * res, y0 + j0 * res
     zmin = float(np.nanmin(bottom))
     bottom -= zmin
@@ -217,6 +224,8 @@ def from_maps(name, bottom, top, mask, x0, y0, res, source, outline=None, flat=F
         "size": [round(float(bx1 - bx0), 2), round(float(by1 - by0), 2), round(float(np.nanmax(top)), 2)],
         "defaults": dict(DEFAULTS),
     }
+    if nounder is not None:
+        shape["nounder"] = encode_map(np.where(mask, nounder.astype(np.float32), np.nan))
     if extra:
         shape.update(extra)
     return shape
@@ -353,9 +362,11 @@ def _inside_hull2(p, pts):
     return True
 
 
-def sample_mesh(v, f, res=RES, max_points=4_000_000):
+def sample_mesh(v, f, res=RES, max_points=4_000_000, under=False):
     """Bottom and top height maps of a mesh seen straight down.
-    Returns (bottom, top, hit, x0, y0) with cell (0, 0) centred on (x0, y0)."""
+    Returns (bottom, top, hit, x0, y0) with cell (0, 0) centred on (x0, y0). With under=True it also
+    returns, last, the lowest point of each cell on faces that face down (nan where none do): the
+    tool's underside as the scanner caught it."""
     v = np.asarray(v, np.float64)
     f = np.asarray(f, np.int64)
     mn, mx = v.min(axis=0), v.max(axis=0)
@@ -366,17 +377,30 @@ def sample_mesh(v, f, res=RES, max_points=4_000_000):
         raise ValueError("That scan is too big (%.0f × %.0f mm). Is it in millimetres?" % (mx[0] - mn[0], mx[1] - mn[1]))
     bot = np.full(nx * ny, np.inf)
     top = np.full(nx * ny, -np.inf)
+    dn = np.full(nx * ny, np.inf)
     tris = v[f]
+    nrm = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    ln = np.linalg.norm(nrm, axis=1)
+    # which way the faces point: volume measured from the bottom and from the top (each is right for a
+    # closed scan; a missing bottom doesn't spoil the first, a missing top doesn't spoil the second)
+    cz = tris[:, :, 2].mean(axis=1)
+    v_lo = float(np.sum(nrm[:, 2] * (cz - mn[2])))
+    v_hi = float(np.sum(nrm[:, 2] * (cz - mx[2])))
+    out_sign = 1.0 if (v_lo if abs(v_lo) > abs(v_hi) else v_hi) >= 0 else -1.0
+    faces_down = (out_sign * nrm[:, 2] < -0.08 * np.maximum(ln, 1e-12)) & (ln > 0)
     exy = np.stack([np.linalg.norm((tris[:, (k + 1) % 3] - tris[:, k])[:, :2], axis=1) for k in range(3)], axis=1)
     nsub = np.clip(np.ceil(exy.max(axis=1) / (res * 0.7)), 1, 600).astype(int)
 
-    def splat(p):
+    def splat(p, down=None):
         ix = np.floor((p[:, 0] - x0) / res + 0.5).astype(np.int64)
         iy = np.floor((p[:, 1] - y0) / res + 0.5).astype(np.int64)
         ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
         idx = iy[ok] * nx + ix[ok]
         np.minimum.at(bot, idx, p[ok, 2])
         np.maximum.at(top, idx, p[ok, 2])
+        if under and down is not None:
+            d = down[ok]
+            np.minimum.at(dn, idx[d], p[ok, 2][d])
 
     splat(v)
     for n in np.unique(nsub):
@@ -385,11 +409,16 @@ def sample_mesh(v, f, res=RES, max_points=4_000_000):
         w = np.stack([1 - ij[:, 0] - ij[:, 1], ij[:, 0], ij[:, 1]], axis=1)          # (P, 3)
         chunk = max(1, max_points // len(w))
         for s in range(0, len(sel), chunk):
-            t = tris[sel[s:s + chunk]]                                               # (k, 3, 3)
+            part = sel[s:s + chunk]
+            t = tris[part]                                                           # (k, 3, 3)
             p = np.einsum("pc,kcd->kpd", w, t).reshape(-1, 3)
-            splat(p)
+            splat(p, np.repeat(faces_down[part], len(w)) if under else None)
     hit = np.isfinite(bot).reshape(ny, nx)
-    return (np.where(hit, bot.reshape(ny, nx), np.nan), np.where(hit, top.reshape(ny, nx), np.nan), hit, x0, y0)
+    out = (np.where(hit, bot.reshape(ny, nx), np.nan), np.where(hit, top.reshape(ny, nx), np.nan), hit, x0, y0)
+    if under:
+        d2 = dn.reshape(ny, nx)
+        out = out + (np.where(np.isfinite(d2), d2, np.nan),)
+    return out
 
 
 def shape_from_mesh(v, f, R=None, scale=1.0, name="Scanned tool", category="Other", res=RES, source=None,
@@ -402,7 +431,7 @@ def shape_from_mesh(v, f, R=None, scale=1.0, name="Scanned tool", category="Othe
     if flip:
         v = v * np.array([1.0, -1.0, -1.0])
     v = v - np.array([0, 0, v[:, 2].min()])
-    bot, top, hit, x0, y0 = sample_mesh(v, f, res)
+    bot, top, hit, x0, y0, dn = sample_mesh(v, f, res, under=True)
     k = max(3, int(round(1.0 / res)) | 1)
     # pad first: OpenCV's closing treats the image edge as solid and would grow the tool there
     closed = cv2.morphologyEx(np.pad(hit.astype(np.uint8), k), cv2.MORPH_CLOSE,
@@ -415,13 +444,34 @@ def shape_from_mesh(v, f, R=None, scale=1.0, name="Scanned tool", category="Othe
         keep = np.zeros(n, bool)
         keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= max(20, big * 0.02)
         mask = keep[lab]
+    nounder = _no_underside(bot, dn, hit, mask)
+    if nounder is not None:
+        # the underside as caught (faces that face down); straight down to the floor where none was
+        bot = np.where(np.isfinite(dn), dn, bot)
     bot = _spread(np.nan_to_num(bot, nan=0.0), hit & mask)
     top = _spread(np.nan_to_num(top, nan=0.0), hit & mask)
     src = dict(source or {"type": "scan"})
     # each sample lands in its nearest cell, so the cell centres on the rim sit on the true edge
     outline = mask_outline(mask, x0, y0, res, holes=keep_holes)
     return from_maps(name, bot, top, mask, x0, y0, res, src, category=category, holes=keep_holes,
-                     outline=outline or None)
+                     outline=outline or None, nounder=nounder, extra={"underChecked": True})
+
+
+def _no_underside(bot, dn, hit, mask):
+    """Cells of the footprint where the scan has no face looking down (it's open at the bottom
+    there), or None when the scan caught the underside all over. Faces are taken to point out of
+    the tool, as scanning apps save them; a scan whose faces all point down is a scan of just the
+    underside, and that's what PackIT reads, so it counts as caught."""
+    has = np.isfinite(dn) & hit
+    miss = mask & hit & ~has
+    if miss.any():
+        k = np.ones((3, 3), np.uint8)
+        miss = cv2.morphologyEx(miss.astype(np.uint8), cv2.MORPH_OPEN, k).astype(bool)
+    if miss.sum() < max(8, 0.005 * mask.sum()):
+        return None
+    # cells inside the outline the scan didn't reach take after the nearest cell it did
+    miss = _nearest(miss.astype(np.float64), hit & mask) > 0.5
+    return miss & mask
 
 
 def _offset(polys, d):
@@ -674,10 +724,290 @@ def template_profile(key, params):
     return [(min(xs), 0), (max(xs), 0), (max(xs), thick), (min(xs), thick)]
 
 
+# ------------------------------------------------------------------ the pocket floor under a scan
+# A scanner rarely sees the side a tool rests on. Seen from above, a scan that's open at the bottom
+# has only its top surface over most of its footprint, so "the lowest surface" there is the top, and
+# a pocket that followed it would leave an island of material where the tool needs to go.
+SINGLE_GAP = 0.5      # mm: closer than this (plus what the slope accounts for), top and bottom are one surface
+
+
+def _nearest(values, src):
+    """Each cell's value taken from the nearest cell where src is True."""
+    _need_cv2()
+    if src.all():
+        return values.copy()
+    _, lab = cv2.distanceTransformWithLabels((~src).astype(np.uint8), cv2.DIST_L2, 5,
+                                             labelType=cv2.DIST_LABEL_PIXEL)
+    table = np.zeros(int(lab.max()) + 1, np.float64)
+    table[lab[src]] = values[src]
+    return table[lab]
+
+
+def missing_underside(b, t, m, res):
+    """Cells of a scan where the scanner caught the tool's top but not what's under it.
+
+    Where only one surface was caught (bottom and top the same), that surface is either the
+    underside (a scan of just the underside, or a hole in the top) or the top (a scan that's
+    open at the bottom). It's the top when it sits up near the tops of the nearest spots that
+    do have both surfaces, such as the scanned sides of the tool."""
+    if not m.any():
+        return np.zeros_like(m)
+    tt = _nearest(np.where(m, t, 0.0).astype(np.float64), m)       # no cliff at the edge of the footprint
+    gy, gx = np.gradient(tt, res)
+    slope = np.hypot(gx, gy)
+    thick = np.where(m, t - b, 0.0)
+    two = m & (thick > SINGLE_GAP + res * np.minimum(slope, 50.0))
+    single = m & ~two
+    if two.sum() < max(12, 0.02 * m.sum()):
+        return np.zeros_like(m)          # one sheet: it's the underside (PackIT's open-top scans)
+    top_n = _nearest(np.where(two, t, 0.0), two)
+    bot_n = _nearest(np.where(two, b, 0.0), two)
+    gap = top_n - bot_n
+    z = np.where(m, t, 0.0)
+    miss = single & (gap > 2.0) & (z > bot_n + 0.6 * gap)
+    if miss.any():
+        k = np.ones((3, 3), np.uint8)
+        miss = cv2.morphologyEx(miss.astype(np.uint8), cv2.MORPH_OPEN, k).astype(bool) & m
+    return miss
+
+
+def floor_mode(shape):
+    if shape.get("flat") or shape.get("floor") == "flat":
+        return "flat"
+    return "scan"
+
+
+def _is_scan(shape):
+    src = shape.get("source") or {}
+    return src.get("type", "scan") == "scan" and not src.get("round")
+
+
+_floor_cache = {}
+
+
+def floor_map(shape):
+    """(underside map for cutting, missing mask) at the shape's own resolution. The underside is
+    the scan's where it caught one, and the tool's lowest point (z = 0) where it didn't, so the
+    pocket goes straight down to its floor there. With a flat floor it's z = 0 everywhere."""
+    b, t, m, x0, y0, res = grids(shape)
+    key = (shape_hash(shape), floor_mode(shape))
+    hit = _floor_cache.get(key)
+    if hit is not None:
+        return hit
+    if floor_mode(shape) == "flat":
+        miss = m.copy()
+    elif shape.get("nounder"):
+        miss = (decode_map(shape["nounder"], shape["nx"], shape["ny"]) > 0.5) & m
+    elif _is_scan(shape) and not shape.get("underChecked"):
+        # saved before PackIT looked for this: guess from the height maps. When much of the tool has no
+        # underside it was scanned open at the bottom, and the walls the scanner caught can't be told
+        # from an underside, so the whole pocket goes straight down.
+        miss = missing_underside(b, t, m, res)
+        if miss.sum() > 0.3 * m.sum():
+            miss = m.copy()
+    else:
+        miss = np.zeros_like(m)
+    fb = np.where(miss, 0.0, b).astype(np.float32)
+    fb[~m] = np.nan
+    if len(_floor_cache) > 64:
+        _floor_cache.clear()
+    _floor_cache[key] = (fb, miss)
+    return fb, miss
+
+
+def open_bottom_share(shape):
+    """How much of the footprint (0 to 1) had no underside in the scan."""
+    _, miss = floor_map(dict(shape, floor="scan"))
+    m = grids(shape)[2]
+    return float(miss.sum()) / max(1, int(m.sum()))
+
+
+# ------------------------------------------------------------------ editing a cutout
+# Edits are kept with the shape and always made again from the shape as it first came in
+# ("base"), so they can be changed or undone later. Paint strokes are in the base's frame.
+EDIT_DEFAULTS = {"floor": "scan", "fill": 0.0, "smooth": 0.0, "straighten": 0.0, "biggest": False, "paint": []}
+_BASE_KEYS = ("bottom", "top", "nx", "ny", "x0", "y0", "res", "outline", "flat", "nounder")
+
+
+def base_of(shape):
+    base = shape.get("base")
+    if base:
+        return base
+    return {k: copy.deepcopy(shape.get(k)) for k in _BASE_KEYS}
+
+
+def edits_of(shape):
+    e = copy.deepcopy(EDIT_DEFAULTS)
+    e.update(copy.deepcopy(shape.get("edits") or {}))
+    if "edits" not in shape and shape.get("floor"):
+        e["floor"] = shape["floor"]
+    return e
+
+
+def _disk(r_cells):
+    n = max(1, int(round(r_cells)))
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * n + 1, 2 * n + 1))
+
+
+def _stroke_mask(stroke, x0, y0, nx, ny, res):
+    img = np.zeros((ny, nx), np.uint8)
+    r = max(1, int(round(float(stroke["r"]) / res)))
+    pts = [(int(round((x - x0) / res)), int(round((y - y0) / res))) for x, y in stroke["pts"]]
+    if len(pts) == 1:
+        cv2.circle(img, pts[0], r, 1, -1)
+    for a, c in zip(pts, pts[1:]):
+        cv2.line(img, a, c, 1, 2 * r + 1)
+        cv2.circle(img, c, r, 1, -1)
+    if pts:
+        cv2.circle(img, pts[0], r, 1, -1)
+    return img.astype(bool)
+
+
+def edited(shape, edits):
+    """The shape with its cutout edited (see EDIT_DEFAULTS):
+
+      floor       "scan" or "flat" (see floor_map)
+      fill        mm: close gaps and dents in the outline up to about this wide
+      smooth      mm: round off ragged edges and spikes
+      straighten  mm: let the outline stray this far to make long straight runs
+      biggest     keep only the largest piece (drops stray bits of scan)
+      paint       [{"op": "add" | "erase", "r": brush radius mm, "pts": [(x, y), ...]}] in the base frame
+    """
+    _need_cv2()
+    e = copy.deepcopy(EDIT_DEFAULTS)
+    e.update(edits or {})
+    base = base_of(shape)
+    res = float(base["res"])
+    nx, ny = int(base["nx"]), int(base["ny"])
+    b0 = decode_map(base["bottom"], nx, ny)
+    t0 = decode_map(base["top"], nx, ny)
+    m0 = np.isfinite(b0)
+    x0, y0 = float(base["x0"]), float(base["y0"])
+    # room round the edge for painting outward and for filling
+    xs = [x0, x0 + (nx - 1) * res]
+    ys = [y0, y0 + (ny - 1) * res]
+    for st in e["paint"]:
+        if st.get("op") == "add":
+            for x, y in st["pts"]:
+                xs += [x - st["r"], x + st["r"]]
+                ys += [y - st["r"], y + st["r"]]
+    margin = max(2.0, float(e["fill"]), float(e["smooth"])) + 2 * res
+    gx0 = min(xs) - margin
+    gy0 = min(ys) - margin
+    i_off = int(round((x0 - gx0) / res))
+    j_off = int(round((y0 - gy0) / res))
+    gx0, gy0 = x0 - i_off * res, y0 - j_off * res
+    NX = int(math.ceil((max(xs) + margin - gx0) / res)) + 1
+    NY = int(math.ceil((max(ys) + margin - gy0) / res)) + 1
+    b = np.full((NY, NX), np.nan, np.float32)
+    t = np.full((NY, NX), np.nan, np.float32)
+    b[j_off:j_off + ny, i_off:i_off + nx] = b0
+    t[j_off:j_off + ny, i_off:i_off + nx] = t0
+    known = np.isfinite(b)
+    mask = known.copy()
+    nounder = None
+    if base.get("nounder"):
+        nounder = np.zeros((NY, NX), bool)
+        nounder[j_off:j_off + ny, i_off:i_off + nx] = decode_map(base["nounder"], nx, ny) > 0.5
+    holes = any(_area(p) < 0 for p in base["outline"] if len(p) >= 3)
+
+    for st in e["paint"]:
+        sm = _stroke_mask(st, gx0, gy0, NX, NY, res)
+        if st.get("op") == "erase":
+            mask &= ~sm
+        else:
+            mask |= sm
+    if e["fill"] > 0:
+        k = _disk(e["fill"] / 2 / res)
+        pad = k.shape[0]
+        mask = cv2.morphologyEx(np.pad(mask.astype(np.uint8), pad), cv2.MORPH_CLOSE, k)[pad:-pad, pad:-pad].astype(bool)
+        if not holes:
+            mask = fill_holes(mask)
+    if e["smooth"] > 0:
+        sig = e["smooth"] / res / 2
+        blur = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), sig)
+        mask = blur >= 0.5
+    if e["biggest"] and mask.any():
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+        if n > 2:
+            mask = lab == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if not mask.any():
+        raise ValueError("That would erase the whole tool.")
+    # heights where the outline grew: the top from the nearest part of the tool, the underside on the floor
+    if (mask & ~known).any():
+        tn = _nearest(np.nan_to_num(t, nan=0.0).astype(np.float64), known)
+        t = np.where(known, t, tn).astype(np.float32)
+        b = np.where(known, b, 0.0).astype(np.float32)
+        if nounder is not None:
+            nounder |= mask & ~known
+    simplify = max(0.12, float(e["straighten"]))
+    outline = mask_outline(mask, gx0, gy0, res, simplify=simplify, holes=holes)
+    allp = [p for poly in outline for p in poly]
+    shift = [(min(p[0] for p in allp) + max(p[0] for p in allp)) / 2,
+             (min(p[1] for p in allp) + max(p[1] for p in allp)) / 2] if allp else [0.0, 0.0]
+    out = from_maps(shape.get("name"), np.nan_to_num(b), np.nan_to_num(t), mask, gx0, gy0, res,
+                    copy.deepcopy(shape.get("source") or {"type": "scan"}), outline=outline or None,
+                    flat=bool(base.get("flat")), category=shape.get("category", "Other"), holes=holes,
+                    nounder=nounder)
+    for k in ("id", "name", "category", "defaults", "underChecked"):
+        if k in shape:
+            out[k] = copy.deepcopy(shape[k])
+    out["base"] = base
+    out["baseShift"] = [round(shift[0], 4), round(shift[1], 4)]   # where the base frame's (0, 0) moved to
+    out["edits"] = e
+    out["floor"] = e["floor"]
+    return out
+
+
+def is_edited(shape):
+    e = edits_of(shape)
+    return e != EDIT_DEFAULTS
+
+
+def reset_edits(shape):
+    """The shape as it first came in."""
+    if not shape.get("base"):
+        s = copy.deepcopy(shape)
+        s.pop("edits", None)
+        s.pop("floor", None)
+        return s
+    s = copy.deepcopy(shape)
+    s.update(copy.deepcopy(shape["base"]))
+    b, t, m, *_ = grids(s)
+    s["size"][2] = round(float(np.nanmax(t)), 2) if m.any() else s["size"][2]
+    pts = [p for poly in s["outline"] for p in poly]
+    if pts:
+        s["size"][0] = round(max(p[0] for p in pts) - min(p[0] for p in pts), 2)
+        s["size"][1] = round(max(p[1] for p in pts) - min(p[1] for p in pts), 2)
+    for k in ("base", "edits", "floor", "baseShift"):
+        s.pop(k, None)
+    return s
+
+
+def base_shift(shape):
+    """Where the base frame's origin sits in the shape's frame, negated: shape = base - shift."""
+    return tuple(shape.get("baseShift") or (0.0, 0.0))
+
+
+def keep_in_place(t, old, new):
+    """Move a placed tool (tray entry) so a re-centred edit of its shape stays where it was."""
+    (ox, oy), (nx_, ny_) = base_shift(old), base_shift(new)
+    dx, dy = nx_ - ox, ny_ - oy
+    if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+        return
+    if t.get("mirror"):
+        dy = -dy
+    a = math.radians(float(t.get("rot") or 0))
+    t["x"] = float(t["x"]) + dx * math.cos(a) - dy * math.sin(a)
+    t["y"] = float(t["y"]) + dx * math.sin(a) + dy * math.cos(a)
+
+
 # ------------------------------------------------------------------ cutting helpers
 def cut_grids(shape, res=CUT_RES):
-    """Bottom map resampled for cutting (min-pooled so nothing is lost), plus its mask."""
-    b, t, m, x0, y0, r0 = grids(shape)
+    """Bottom map resampled for cutting (min-pooled so nothing is lost), plus its mask. Where a scan
+    caught no underside the pocket goes straight down (see floor_map)."""
+    _, t, m, x0, y0, r0 = grids(shape)
+    b, _ = floor_map(shape)
     k = max(1, int(round(res / r0)))
     if k == 1:
         return b, m, x0, y0, r0

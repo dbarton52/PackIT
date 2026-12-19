@@ -835,6 +835,23 @@ class BinsWindow(QMainWindow):
                 self.mutate(lambda: self.doc.d["tools"][s["id"]].update(name=s["name"]))
             self.library.rebuild()
 
+    def edit_tool_cutout(self, shape):
+        """Edit a saved tool's cutout; pockets for it in this layout change too."""
+        from .cutout_editor import CutoutEditor
+        used = any(t.get("ref") == shape["id"] for bb in self.doc.all_bins() for t in bb.get("tools") or [])
+        dlg = CutoutEditor(self, self.doc, {k: v for k, v in shape.items() if not k.startswith("_")},
+                           note="Changes here are saved to the tool in My tools%s. Other layouts keep the cutout "
+                                "they have until you add the tool again." % (
+                                    " and change its pockets in this layout" if used else ""))
+        if not dlg.exec() or dlg.result is None:
+            return
+        new = dlg.result
+        TL.save(new)
+        if used:
+            self.mutate(lambda: TT.replace_shape(self.doc, new))
+        self.library.rebuild()
+        self.say("Saved the cutout for %s.%s" % (new.get("name") or "the tool", " Ctrl+Z undoes it here." if used else ""))
+
     def delete_tool(self, shape):
         r = QMessageBox.question(self, "Delete tool", "Delete %s from My tools?\n\nTrays already using it keep their "
                                  "pockets." % (shape.get("name") or "this tool"))
@@ -891,7 +908,9 @@ class BinsWindow(QMainWindow):
                 bb[k] = copy.deepcopy(nb[k])
             if bb["tools"]:
                 bb.update(handle="none", scoops=[], labelStyle="none", subX=1, subY=1, walls=None, dividers=None)
-            doc.d.setdefault("tools", {}).update(copy.deepcopy(shapes))
+            others = [x for x in doc.all_bins() if x is not bb]
+            for s in shapes.values():
+                TT.replace_shape(doc, s, bins=others)
             TT.prune_shapes(doc)
         if self.mutate_checked(bid, apply, "Tray not changed"):
             self.say("Updated the tool tray. Ctrl+Z undoes it.")

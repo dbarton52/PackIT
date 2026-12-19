@@ -401,6 +401,25 @@ class TrayEditor(QDialog):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(TT.svg(self.wdoc, self.b))
 
+    def _edit_cutout(self, sh):
+        from .cutout_editor import CutoutEditor
+        in_lib = TL.find(sh["id"]) is not None
+        dlg = CutoutEditor(self, self.wdoc, sh,
+                           note="Changes here apply to every pocket for %s in this %s%s." % (
+                               sh.get("name") or "this tool", "holder" if self.holder else "layout",
+                               ", and to the tool in My tools" if in_lib else ""))
+        if not dlg.exec() or dlg.result is None:
+            return
+        new = dlg.result
+        TT.replace_shape(self.wdoc, new, bins=[self.b] + [bb for bb in self.wdoc.all_bins() if bb is not self.b])
+        if in_lib:
+            try:
+                TL.save({k: v for k, v in new.items() if not k.startswith("_")})
+            except Exception:
+                traceback.print_exc()
+            self._fill_lib()
+        self._changed()
+
     def _apply(self):
         self.result = (copy.deepcopy(self.b), copy.deepcopy(self.wdoc.d.get("tools") or {}))
         self.accept()
@@ -495,6 +514,18 @@ class TrayEditor(QDialog):
                 g.setCurrentIndex([k for k, _ in TS.GRABS].index(o[3]) if o[3] in dict(TS.GRABS) else 0)
                 g.currentIndexChanged.connect(lambda _=0: (t.update(grab=g.currentData()), self._changed()))
                 sec.add("Finger room", g)
+                share = TS.open_bottom_share(sh) if TS.floor_mode(sh) == "scan" else 0.0
+                if share > 0.99:
+                    sec.note("The scan of this tool is open at the bottom, so its pocket goes straight down to "
+                             "its floor.")
+                elif share > 0.01:
+                    sec.note("The scan has no underside under %d%% of this tool, so the pocket goes straight down "
+                             "to its floor there." % round(share * 100))
+                cut = QPushButton("Edit cutout…" + ("  (edited)" if TS.is_edited(sh) else ""))
+                cut.setToolTip("Fill gaps in the outline, smooth or straighten it, paint out stray bits of scan, "
+                               "and choose how the pocket floor follows the tool's underside")
+                cut.clicked.connect(lambda _=False, sh=sh: self._edit_cutout(sh))
+                sec.add(None, cut)
             row = QHBoxLayout()
             for txt, fn in (("Turn 90°", lambda: t.update(rot=(float(t.get("rot") or 0) + 90) % 360)),
                             ("Copy", lambda: tools.append(dict(copy.deepcopy(t), x=t["x"] + 5, y=t["y"] - 5))),

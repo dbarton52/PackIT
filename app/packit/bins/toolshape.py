@@ -808,11 +808,56 @@ def floor_map(shape):
     else:
         miss = np.zeros_like(m)
     fb = np.where(miss, 0.0, b).astype(np.float32)
+    if floor_mode(shape) != "flat" and _is_scan(shape):
+        fb, miss = clean_floor(fb, miss, m, res)
     fb[~m] = np.nan
     if len(_floor_cache) > 64:
         _floor_cache.clear()
     _floor_cache[key] = (fb, miss)
     return fb, miss
+
+
+# Spikes on the pocket walls. Round the edge of a scan, the scanner caught the tool's sides, and
+# scan noise there (faces tilted a little downward, ragged bottom edges, bumps) reads as underside,
+# so the floor stood up in thin pillars and ledges against the wall. Two clean-ups, each of which only
+# ever lowers the floor (the pocket gets roomier, never tighter):
+RIM_BAND = 8.0        # mm: next to a straight-down floor, the floor this close to the wall can't stand above it
+SPIKE_WIDTH = 3.0     # mm: bits of floor standing up narrower than this are taken off anywhere
+
+
+def _grey_open(a, r_cells):
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_cells + 1, 2 * r_cells + 1))
+    p = 2 * r_cells + 2
+    a = np.pad(a.astype(np.float32), p, mode="edge")
+    return cv2.dilate(cv2.erode(a, k), k)[p:-p, p:-p]
+
+
+def clean_floor(fb, miss, m, res, band=RIM_BAND, width=SPIKE_WIDTH):
+    """The scan's pocket floor with the spikes round its wall taken off (see RIM_BAND).
+
+    Where the floor just inside the rim goes straight down (no underside caught), the floor in the
+    rim band is held down to it: that band is where the scanner saw the tool's sides, not its
+    underside. Then any bit of floor standing up narrower than `width` is cut away. Returns
+    (floor, straight-down mask); rim cells held down to a straight-down floor count as straight down."""
+    _need_cv2()
+    if not m.any():
+        return fb, miss
+    fb = np.where(m, fb, 0.0).astype(np.float32)
+    miss = miss.copy()
+    d = cv2.distanceTransform(np.pad(m.astype(np.uint8), 1), cv2.DIST_L2, 5)[1:-1, 1:-1] * res
+    inner = m & (d > band)
+    if miss.any() and inner.any():
+        ref = _nearest(fb.astype(np.float64), inner)
+        ref_miss = _nearest(miss.astype(np.float64), inner) > 0.5
+        rim = m & ~inner & ref_miss
+        low = rim & (fb > ref)
+        fb = np.where(low, ref, fb).astype(np.float32)
+        miss |= low & (fb <= 0.0)
+    # outside the footprint the floor carries on as it is at the edge, so the edge itself isn't pulled down
+    r = max(1, int(round(width / 2 / res)))
+    ext = _nearest(fb.astype(np.float64), m)
+    fb = np.where(m, np.minimum(fb, _grey_open(ext, r)), 0.0).astype(np.float32)
+    return fb, miss & m
 
 
 def open_bottom_share(shape):

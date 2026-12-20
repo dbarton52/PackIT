@@ -214,3 +214,50 @@ def test_faces_pointing_inward_are_understood(flip):
     keep = np.nonzero(v[f].mean(axis=1)[:, 2] < 0)[0]
     s = T.shape_from_mesh(v, f[keep], np.eye(3))
     assert T.open_bottom_share(s) == 0 and np.nanmax(T.floor_map(s)[0]) > 8
+
+
+def _bumpy_sides():
+    """An open-bottom block whose scanned sides caught bumps of noise partway up the walls."""
+    man = _block()
+    for x in range(-50, 51, 10):
+        for y, z in ((-20, 6 + (x + 50) % 17), (20, 18 - (x + 50) % 11)):
+            man = man + m3d.Manifold.sphere(1.5, 16).translate((x, y, z))
+    man = man + m3d.Manifold.cube((0.8, 6, 3)).translate((-60.4, -3, 14))     # a little ledge on an end
+    return _open_bottom(man)
+
+
+def test_scan_noise_on_the_sides_leaves_no_spikes_on_the_pocket_wall():
+    v, f = _bumpy_sides()
+    s = T.shape_from_mesh(v, f, np.eye(3))
+    b, t, m, *_ = T.grids(s)
+    raw = np.where(m & ~((T.decode_map(s["nounder"], s["nx"], s["ny"]) > 0.5) & m), b, 0.0)
+    assert np.nanmax(raw) > 5                         # the bumps read as underside, standing up in the pocket
+    fb, miss = T.floor_map(s)
+    assert np.nanmax(fb) < 0.5                        # ...and are cleaned off: the floor is flat to the wall
+    assert T.open_bottom_share(s) > 0.75
+
+
+def test_floor_clean_up_only_lowers_the_floor():
+    rng = np.random.default_rng(3)
+    m = np.ones((80, 120), bool)
+    m[:, :6] = False
+    fb = rng.uniform(0, 3, m.shape).astype(np.float32)
+    fb[40, 30:90] = 30                               # a thin wall of scan
+    miss = np.zeros_like(m)
+    miss[20:60, 20:100] = True
+    fb[miss] = 0
+    out, miss2 = T.clean_floor(fb, miss, m, 0.25)
+    assert np.all(out[m] <= fb[m] + 1e-6)
+    assert out[40, 30:90].max() < 3.5
+    assert (miss2 >= miss).all()
+
+
+def test_spike_clean_up_spares_a_round_underside():
+    v, f = _mesh(m3d.Manifold.cylinder(150, 12, 12, 64).rotate((0, 90, 0)))
+    s = T.shape_from_mesh(v, f, np.eye(3))
+    b, _, m, *_ = T.grids(s)
+    fb, _ = T.floor_map(s)
+    mid = m.shape[1] // 2
+    col = m[:, mid]
+    # the curve up to the edge is kept (within a cell's slope), not flattened
+    assert np.nanmax(fb[col, mid]) > 0.8 * np.nanmax(b[col, mid])

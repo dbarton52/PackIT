@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.2
+
+- **Fixed: spikes and ledges on the walls of pockets cut from a scan.** Round the edge of a scan the scanner sees the tool's sides, and noise there (a face tilted a little downward, a ragged bottom edge, a bump) was read as the tool's underside, so thin pillars and ledges of material stood up against the pocket wall, some nearly as tall as the pocket. Now, where the pocket goes straight down because the scan has no bottom, the floor near the wall goes straight down too, and any bit of floor narrower than 3 mm that stands up is taken off. Both only ever make a pocket roomier, never tighter, and a tool whose underside was scanned (a round handle, say) still gets a pocket that cups it. Tools you saved before are fixed as soon as their pocket is cut, with no rescanning, and **Edit cutout** shows the cleaned floor.
+
 ## 2.6.1
 
 - **Delete saved holders and tools for good.** Each delete asks first and can't be undone. Holders and pockets already in a box or tray keep their shape.

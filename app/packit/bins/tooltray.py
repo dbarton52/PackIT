@@ -427,10 +427,8 @@ def wrap_size(doc, b, t, c=None, o=None):
 
 
 def lowered(t, c=None):
-    """How much lower than usual a tool is set by hand ("lower"), in mm: 0 when its cord wraps round it
-    (that sets the drop instead)."""
-    if c is not None and c["cord"] == "wrap":
-        return 0.0
+    """How much lower than usual a tool is set by hand ("lower"), in mm. For a tool whose cord wraps round it
+    this is on top of the wrap space's own depth: the tool and its wrap space go down together."""
     try:
         return max(0.0, min(150.0, float(t.get("lower") or 0.0)))
     except (TypeError, ValueError):
@@ -449,7 +447,7 @@ def tool_drop(doc, b, t, c=None, o=None):
     c = c or cord(doc, t)
     if c["cord"] != "wrap":
         return lowered(t, c)
-    return wrap_size(doc, b, t, c, o)[1]
+    return wrap_size(doc, b, t, c, o)[1] + lowered(t, c)
 
 
 def step_parts(doc, b, t, o=None, c=None):
@@ -515,10 +513,11 @@ def cord_parts(doc, b, t, bay_leg=True):
         # a wider, shallower space round the pocket, and a notch down from its floor where the cord leaves
         W, h = wrap_size(doc, b, t, c, o)
         band = outline_cs(sh, clr + W)
-        parts.append({"kind": "wrap", "cs": placed(band, t), "depth": h})
+        low = lowered(t, c)
+        parts.append({"kind": "wrap", "cs": placed(band, t), "depth": h + low})
         start, bend, _, _, _ = _cord_layout(sh, clr, c, 0.0)
         parts.append({"kind": "channel", "cs": placed(_stadium([start, bend], chw / 2), t),
-                      "depth": h + ch_depth})
+                      "depth": h + ch_depth})     # ch_depth already includes the lowering
         return parts
     # shared bay: a channel out of the cord exit, then straight to the bay
     br = bay_rect(doc, b)

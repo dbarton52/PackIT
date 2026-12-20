@@ -692,15 +692,11 @@ class TrayEditor(QDialog):
         holder with a deep one."""
         c = TT.cord(doc, t)
         wraps = c["cord"] == "wrap"
-        low = LenEdit(doc, t.get("lower") if not wraps else None, placeholder_mm=0.0)
-        low.setEnabled(not wraps)
+        low = LenEdit(doc, t.get("lower"), placeholder_mm=0.0)
         low.setToolTip("Sit this tool's pocket lower than the rest, so there's less solid plastic under it. Leave "
                        "it blank to keep it where it is.")
         low.committed.connect(edit(lambda v: t.update(lower=v or None)))
         sec.add("Lower it by", low)
-        if wraps:
-            sec.note("Its cord wraps round it, which already sets how low it sits (Pocket lowered by, under Cord).")
-            return
         drop = TT.lowered(t, c)
         wid = LenEdit(doc, t.get("lowerW"), placeholder_mm=TT.LOWER_W)
         wid.setEnabled(drop > 0)
@@ -708,6 +704,8 @@ class TrayEditor(QDialog):
                        "it. Type 0 for just a deeper pocket.")
         wid.committed.connect(edit(lambda v: t.update(lowerW=v)))
         sec.add("Cut down round it", wid)
+        if drop > 0 and wraps:
+            sec.note("The tool and the space its cord wraps into both sit %s lower." % M.with_unit(d, drop))
         if drop > 0:
             W = TT.lower_width(t)
             if W > 0:

@@ -147,15 +147,40 @@ def test_lowering_with_no_cut_down_area_just_deepens_the_pocket():
     assert TT.step_parts(d, b, t) == [] and TT.tool_drop(d, b, t) == 8.0
 
 
-def test_cord_wrap_sets_the_drop_instead():
+def test_lowering_adds_to_a_cord_wrap():
+    """A tool whose cord wraps round it can still be lowered: it and its wrap space go down together."""
     from packit import shaped
     from packit.bins import tooltray as TT
-    p = _tray(lower=30.0)
+    p0 = _tray()
+    p0["tools"][1]["cord"] = "wrap"
+    p = _tray(lower=15.0)
     p["tools"][1]["cord"] = "wrap"
+    d0, b0 = shaped.pseudo(p0)
     d, b = shaped.pseudo(p)
-    t = b["tools"][1]
-    assert TT.lowered(t, TT.cord(d, t)) == 0.0
-    assert TT.tool_drop(d, b, t) == pytest.approx(TT.wrap_size(d, b, t)[1])
+    t0, t = b0["tools"][1], b["tools"][1]
+    h = TT.wrap_size(d, b, t)[1]
+    assert TT.tool_drop(d, b, t) == pytest.approx(h + 15.0)
+    wrap = [q for q in TT.cord_parts(d, b, t) if q["kind"] == "wrap"][0]
+    wrap0 = [q for q in TT.cord_parts(d0, b0, t0) if q["kind"] == "wrap"][0]
+    assert wrap["depth"] == pytest.approx(wrap0["depth"] + 15.0)
+    assert any(q["kind"] == "step" and q["depth"] == 15.0 for q in TT.cord_parts(d, b, t))
+
+
+def test_lower_it_by_works_with_a_wrapped_cord(qapp):
+    from packit import shaped
+    from packit.bins.ui.tray_editor import TrayEditor
+    from packit.bins.ui.widgets import LenEdit
+    p = _tray()
+    p["tools"][1]["cord"] = "wrap"
+    tdoc, b = shaped.pseudo(p)
+    ed = TrayEditor(None, tdoc, b, holder=lambda bb: (20.0, 0.0))
+    ed.canvas.sel = 1
+    ed._changed()
+    from PySide6.QtWidgets import QLabel
+    lab = [w for w in ed.findChildren(QLabel) if w.text() == "Lower it by"]
+    assert lab
+    edits = [w for w in ed.findChildren(LenEdit) if w.isEnabled()]
+    assert edits
 
 
 def test_lowered_area_running_into_another_tool_is_flagged():

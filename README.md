@@ -94,7 +94,7 @@ A scan doesn't know which way is up. **Tools > Orient a scan for Fusion 360…**
 
 The same saved tools work in a tool box insert. They're listed under **My tools: shaped pockets** in the holder list; drag one into the box and its pocket follows the tool's underside, just like in a tool tray. **Add a tool…** under that list makes a new one from a 3D scan, photos on the marker sheet, or measurements, and drops it in.
 
-Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket. On a Gridfinity or peg-grid plate the holder is shown at its printed size, in whole cells of the plate, and **Size the bin to the tools** keeps to whole cells; the checks say when moving the tools a few millimetres closer would save a cell.
+Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket. When a shallow tool shares a holder with a deep one, select it and type **Lower it by**: its pocket sits that much lower and the top is cut down round it (**Cut down round it**, 12 mm unless you change it), so there's less solid plastic under it to print. The same setting is in tool trays. On a Gridfinity or peg-grid plate the holder is shown at its printed size, in whole cells of the plate, and **Size the bin to the tools** keeps to whole cells; the checks say when moving the tools a few millimetres closer would save a cell.
 
 ### Base pieces
 
@@ -121,7 +121,7 @@ Click **+ Tray** to add a tray. It stands on legs that rest on the layer below; 
 ### Sizes, splitting and printing
 
 - **Graduated sizes.** Drill bit indexes, socket sets, hex key stands and wrench racks have a **Sizes from** list on the right. Pick a set or type your own sizes, such as `1, 1.5, 2` or `10=17.8, 13=19` when the mark isn't the size. Each hole or slot gets its size engraved beside it.
-- **Too big for the bed.** A holder bigger than your print bed is outlined, and with **Split holders bigger than the bed into pieces** on (Box settings), it's cut into pieces that clip together. The dashed lines show the seams.
+- **Too big for the bed.** A holder bigger than your print bed is outlined, and with **Split holders bigger than the bed into pieces** on (Box settings), it's cut into pieces that clip together. The dashed lines show the seams. PackIT places them to miss the pockets; to put them somewhere else, select the holder and press **Choose where it's cut…**. Drag a cut to move it, right-click one to take it away, **Add cut ↕ / ↔** for another, or **Pieces the same size** to split it evenly. Each piece shows its size, red if it's too big for your printer, and a cut through a pocket is dashed.
 - **Part IDs.** Plate tiles and pieces get a short ID engraved underneath, such as F1, L2, T1-3 or A1, so you know where each goes. The layout sheet shows the same IDs.
 - **Printing options** in Box settings: hole size adjust (for printers that print holes tight), infill and filament price for the estimate, label style (engraved, raised or two-colour inlay), hollow holders, Gridfinity magnet and screw holes.
 - **Fit test.** Choose **Fit test** in Export to print just the top 6 mm of each holder and check your tools drop in.

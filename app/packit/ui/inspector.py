@@ -315,15 +315,24 @@ class Inspector(QWidget):
         if sp is not None:
             ub = M.usable_bed(P["bed"])
             bed = "%s × %s" % (M.to_units(d, ub["x"]), M.with_unit(d, ub["y"]))
+            who = "where you chose" if sp.get("manual") else "along the dashed lines"
             if sp["ok"]:
-                lay.addWidget(self._note("Bigger than your %s print bed, so it prints in <b>%d pieces</b> cut along "
-                                         "the dashed lines.%s" % (bed, sp["n"], " Clips across each cut hold them "
-                                                                  "together." if True else ""), False))
+                lay.addWidget(self._note("Bigger than your %s print bed, so it prints in <b>%d pieces</b>, cut %s. "
+                                         "Clips across each cut hold them together." % (bed, sp["n"], who), False))
             elif not P.get("splitBig", True):
                 lay.addWidget(self._note("Too big for your %s print bed. Turn on <b>Split holders bigger than the "
                                          "bed</b> in Box settings, or make it smaller." % bed, True))
+            elif sp.get("manual"):
+                lay.addWidget(self._note("A piece is too big for your %s print bed with the cuts you chose. Press "
+                                         "<b>Choose where it's cut…</b> to move them or add one." % bed, True))
             else:
                 lay.addWidget(self._note("Too big for your %s print bed even in pieces. Make it smaller." % bed, True))
+            if P.get("splitBig", True):
+                pc = QPushButton("Choose where it's cut…")
+                pc.setToolTip("See the pieces this holder prints in, and drag the cuts where you want them, add or "
+                              "take one away, or split it into pieces of the same size")
+                pc.clicked.connect(lambda: host.split_holder(hid))
+                lay.addWidget(pc)
         sec = Section("Position", "h-pos")
         for label, key in (("From left", "x"), ("From back", "y")):
             le = LenEdit(doc, h[key])

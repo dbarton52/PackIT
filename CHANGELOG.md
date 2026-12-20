@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.0
+
+- **Choose where a big holder is cut.** A holder bigger than your print bed is still cut into pieces that clip together, and PackIT still picks cuts that miss the pockets, which can leave pieces of very different sizes. Now you can move them: select the holder and press **Choose where it's cut…** (under the note that says how many pieces it prints in). The window shows the holder from above with its pockets and every piece with its size:
+  - drag a cut to move it (hold Alt for tenths of a millimetre), right-click a cut to take it away, or press **Add cut ↕** or **Add cut ↔** for another;
+  - **Pieces the same size** splits it into equal pieces, as few as fit your printer;
+  - **Work the cuts out for me** goes back to PackIT's own cuts.
+  A piece too big for your printer shows red and the cuts can't be used until it fits. A cut that goes through a pocket is dashed: it still works, the seam just runs across the pocket. Your cuts are kept with the holder; turning or resizing it goes back to PackIT's own cuts.
+- **Set a tool lower, with the top cut down round it.** In a holder with a deep tool and a shallow one (a soldering station's power supply beside the iron, say), the holder is as tall as the deep tool needs, so the shallow tool sits on a big block of plastic. Select the shallow tool in **Arrange tools and pockets…** (or in a tool tray) and type **Lower it by**: its pocket sits that much lower, and the top is cut down round it to the same depth, 12 mm all round unless you type another **Cut down round it** (0 gives just a deeper pocket). The outer walls stay the same height, so it uses less plastic and prints faster. The checks flag a cut-down area that runs into another tool; one that reaches the outer wall just stops there. A tool whose cord wraps round it already sits lower, so it keeps that setting.
+
 ## 2.7.1
 
 - **PackIT now asks about the cord where you'd expect it.** In 2.7.0 the cord questions were only in the tool tray editor and **Arrange tools and pockets…**, after picking a tool and changing **Cord**, so making a holder for a corded tool looked the same as before. Now they come up in three more places:

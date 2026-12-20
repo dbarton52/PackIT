@@ -687,6 +687,35 @@ class TrayEditor(QDialog):
             self._prob_lbl.setText(msg)
             self._prob_lbl.setStyleSheet("color:%s" % C["ink2"])
 
+    def _lower_rows(self, sec, doc, d, b, t, o, edit):
+        """Sit a tool lower, with the top cut down round it: saves the plastic under a shallow tool that shares a
+        holder with a deep one."""
+        c = TT.cord(doc, t)
+        wraps = c["cord"] == "wrap"
+        low = LenEdit(doc, t.get("lower") if not wraps else None, placeholder_mm=0.0)
+        low.setEnabled(not wraps)
+        low.setToolTip("Sit this tool's pocket lower than the rest, so there's less solid plastic under it. Leave "
+                       "it blank to keep it where it is.")
+        low.committed.connect(edit(lambda v: t.update(lower=v or None)))
+        sec.add("Lower it by", low)
+        if wraps:
+            sec.note("Its cord wraps round it, which already sets how low it sits (Pocket lowered by, under Cord).")
+            return
+        drop = TT.lowered(t, c)
+        wid = LenEdit(doc, t.get("lowerW"), placeholder_mm=TT.LOWER_W)
+        wid.setEnabled(drop > 0)
+        wid.setToolTip("How far the top is cut down round the lowered tool, all round, so your fingers can reach "
+                       "it. Type 0 for just a deeper pocket.")
+        wid.committed.connect(edit(lambda v: t.update(lowerW=v)))
+        sec.add("Cut down round it", wid)
+        if drop > 0:
+            W = TT.lower_width(t)
+            if W > 0:
+                sec.note("The pocket sits %s lower, and the top is cut down %s all round it to the same depth. The "
+                         "outer walls stay the same height." % (M.with_unit(d, drop), M.with_unit(d, W)))
+            else:
+                sec.note("The pocket sits %s lower, with straight sides down to it." % M.with_unit(d, drop))
+
     def _side(self):
         doc, d, b = self.wdoc, self.wdoc.d, self.b
         body = QWidget()
@@ -735,6 +764,7 @@ class TrayEditor(QDialog):
                 g.setCurrentIndex([k for k, _ in TS.GRABS].index(o[3]) if o[3] in dict(TS.GRABS) else 0)
                 g.currentIndexChanged.connect(lambda _=0: (t.update(grab=g.currentData()), self._changed()))
                 sec.add("Finger room", g)
+                self._lower_rows(sec, doc, d, b, t, o, edit)
                 share = TS.open_bottom_share(sh) if TS.floor_mode(sh) == "scan" else 0.0
                 if share > 0.99:
                     sec.note("The scan of this tool is open at the bottom, so its pocket goes straight down to "

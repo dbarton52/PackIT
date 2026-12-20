@@ -130,6 +130,13 @@ class TrayCanvas(QWidget):
             p.setPen(QPen(QColor("#33483c"), 1))
             p.setBrush(QColor(91, 122, 98, 150))
             p.drawPath(_ring_path(tool_only, self.to))
+            c = TT.cord(doc, t)
+            if c["cord"] != "none":
+                # where the cord comes out
+                (ex, ey), _ = TT.cord_exit(sh, c)
+                p.setPen(QPen(QColor("#ffffff"), 1.5))
+                p.setBrush(QColor("#d9822b"))
+                p.drawEllipse(self.to(*TT._place_pt(t, ex, ey)), 4.5, 4.5)
         p.setPen(QColor(C["matInk"]))
         p.drawText(QRectF(8, 4, self.width() - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, "Back of the bin")
         p.drawText(QRectF(8, self.height() - 22, self.width() - 16, 20), Qt.AlignLeft | Qt.AlignVCenter,
@@ -465,8 +472,18 @@ class TrayEditor(QDialog):
         mode.setCurrentIndex([k for k, _ in TT.CORD_MODES].index(c["cord"]))
         mode.setToolTip("Where this tool's cord goes. Own cord well: a round, deep pocket beside the tool, joined "
                         "by a channel where the cord leaves it. Shared cord bay: one long well along an edge of the "
-                        "bin for the cords of several tools.")
-        mode.currentIndexChanged.connect(lambda _=0: (t.update(cord=mode.currentData()), self._changed()))
+                        "bin for the cords of several tools. Wrap it round the tool: the tool's pocket sits lower, "
+                        "in a wider, shallower space the cord winds round the tool in, and the outer walls stay "
+                        "full height.")
+
+        def set_mode(_=0):
+            new = mode.currentData()
+            t.update(cord=new)
+            # the first time a tool gets a cord, ask where it comes out
+            if new != "none" and TT.cord(doc, t).get("cordAt") is None and o is not None:
+                self._setup_cord(t, o[0])
+            self._changed()
+        mode.currentIndexChanged.connect(set_mode)
         sec.add("Cord", mode)
         if c["cord"] == "none":
             return
@@ -493,13 +510,17 @@ class TrayEditor(QDialog):
         dia.setToolTip("How thick the cord is, measured across")
         dia.committed.connect(edit(lambda v: t.update(cordDia=v)))
         sec.add("Thickness", dia)
-        end = QComboBox()
-        for k, lab in TT.CORD_ENDS:
-            end.addItem(lab, k)
-        end.setCurrentIndex([k for k, _ in TT.CORD_ENDS].index(c["cordEnd"]))
-        end.setToolTip("Which end of the tool the cord comes out of, as the tool is drawn in My tools")
-        end.currentIndexChanged.connect(lambda _=0: (t.update(cordEnd=end.currentData()), self._changed()))
-        sec.add("Cord leaves the", end)
+        if o is not None:
+            again = QPushButton("Set up the cord…")
+            again.setToolTip("Answer the cord questions again: where it comes out, where it goes, how big")
+            again.clicked.connect(lambda _=False: (self._setup_cord(t, o[0]), self._changed()))
+            sec.add(None, again)
+            at = QPushButton("Cord leaves the %s%s…" % (TT.exit_side(o[0], c), "" if c.get("cordAt") else
+                                                         " (middle)"))
+            at.setToolTip("Click the spot on the tool's outline where its power cord comes out. The channel to "
+                          "the cord's storage starts there.")
+            at.clicked.connect(lambda _=False: (self._pick_exit(t, o[0]), self._changed()))
+            sec.add("Where it comes out", at)
         if c["cord"] == "well":
             pl = QComboBox()
             for k, lab in TT.CORD_PLACES:
@@ -519,6 +540,25 @@ class TrayEditor(QDialog):
             sec.note("A coiled cord takes about %s times its own volume, so this cord needs about %s across "
                      "and %s deep. The well has a finger scoop on its rim." % (
                          ("%g" % TT.COIL), M.with_unit(d, auto[0]), M.with_unit(d, auto[1])))
+        elif c["cord"] == "wrap":
+            auto = TT.wrap_size(doc, b, t, dict(c, cordWrapW=None, cordWrapDepth=None), o)
+            ww = LenEdit(doc, t.get("cordWrapW"), placeholder_mm=round(auto[0], 1))
+            ww.setToolTip("How far the space reaches out from the tool's pocket, all round. Leave it blank to size "
+                          "it to the cord.")
+            ww.committed.connect(edit(lambda v: t.update(cordWrapW=v)))
+            sec.add("Space round it", ww)
+            wd = LenEdit(doc, t.get("cordWrapDepth"), placeholder_mm=round(auto[1], 1))
+            wd.setToolTip("How much lower the tool's pocket sits, which is how deep the space for the cord is. "
+                          "Leave it blank for PackIT's choice.")
+            wd.committed.connect(edit(lambda v: t.update(cordWrapDepth=v)))
+            sec.add("Pocket lowered by", wd)
+            W, h = TT.wrap_size(doc, b, t, c, o)
+            sec.note("The tool's pocket sits %s lower, in a space %s wider all round, so the cord winds round the "
+                     "tool. The outer walls stay the same height. A notch where the cord leaves lets it come out "
+                     "of the pocket." % (M.with_unit(d, h), M.with_unit(d, W)))
+            if o is not None and float(o[0]["size"][2]) - o[2] < h - 0.5:
+                sec.note("The tool doesn't reach the top of that space, so the cord would sit on top of the tool. "
+                         "Lower the pocket less, or let the tool sink in less.", True)
         else:
             sec.note("The cord runs in a channel to the shared cord bay. Choose the bay's edge under The bin.")
         sh = o[0] if o else None
@@ -532,6 +572,9 @@ class TrayEditor(QDialog):
     def _keep_cord(self, sh, c):
         dfl = dict(sh.get("defaults") or {})
         dfl.update({k: c[k] for k in ("cord", "cordLen", "cordDia", "cordEnd", "cordPlace")})
+        dfl.update({k: c.get(k) for k in ("cordAt", "cordWrapW", "cordWrapDepth", "cordWellD", "cordWellDepth")})
+        if dfl.get("cordAt") is not None:
+            dfl["cordAt"] = [float(dfl["cordAt"][0]), float(dfl["cordAt"][1])]
         new = dict(sh, defaults=dfl)
         tools = self.wdoc.d.setdefault("tools", {})
         tools[sh["id"]] = copy.deepcopy(new)
@@ -542,6 +585,27 @@ class TrayEditor(QDialog):
                 traceback.print_exc()
             self._fill_lib()
         self._changed()
+
+    def _setup_cord(self, t, sh):
+        """Ask the three cord questions (where it comes out, where it goes, how big) for a placed tool."""
+        from .cord_dialog import CordSetupDialog
+        dlg = CordSetupDialog(self, sh, TT.cord(self.wdoc, t), self.wdoc.d.get("units", "mm"))
+        if dlg.exec() and dlg.result is not None:
+            t.update(dlg.result)
+            return True
+        return False
+
+    def _pick_exit(self, t, sh, ask=False):
+        """Ask where the tool's cord comes out (a click on its outline). ask: the tool has just been given a
+        cord, so say why we're asking."""
+        from .cord_dialog import CordExitDialog
+        dlg = CordExitDialog(self, sh, TT.cord(self.wdoc, t))
+        if ask:
+            dlg.setWindowTitle("New cord: where does it come out?")
+        if dlg.exec() and dlg.result is not None:
+            t["cordAt"] = [float(dlg.result[0]), float(dlg.result[1])]
+            return True
+        return False
 
     def _edit_cutout(self, sh):
         from .cutout_editor import CutoutEditor
@@ -570,6 +634,9 @@ class TrayEditor(QDialog):
     def _heights(self, doc, d, b):
         if self.holder:
             hh, up = self.holder(b)
+            if TT.settings(b).get("holderWalls") == "stack":
+                return ("Holder: %s tall. Its rim reaches past the tallest tool, so another holder or bin can sit "
+                        "on top." % M.with_unit(d, hh))
             return ("Holder: %s tall, so every pocket fits with a floor under it.\nThe tallest tool sticks up %s "
                     "above it." % (M.with_unit(d, hh), M.with_unit(d, up)))
         n = TT.numbers(doc, b)
@@ -658,7 +725,7 @@ class TrayEditor(QDialog):
                 sink.setEnabled(st["tops"] != "level")
                 sink.committed.connect(edit(lambda v: t.update(sink=v)))
                 sec.add("Sinks in by", sink)
-                sec.note("It sticks up %s above the insert." % M.with_unit(d, o[4]))
+                sec.note("It sticks up %s above the insert." % M.with_unit(d, TT.tool_up(doc, b, t, o)))
                 clr = LenEdit(doc, t.get("clearance"), placeholder_mm=o[1])
                 clr.committed.connect(edit(lambda v: t.update(clearance=v)))
                 sec.add("Clearance", clr)
@@ -732,6 +799,16 @@ class TrayEditor(QDialog):
             wm.setCurrentIndex([k for k, _ in TT.WALL_MODES].index(st["walls"]))
             wm.currentIndexChanged.connect(lambda _=0: (b["tray"].update(walls=wm.currentData()), self._changed()))
             sec.add("Outer walls", wm)
+        if self.holder:
+            hw = QComboBox()
+            for k, lab in TT.HOLDER_WALLS:
+                hw.addItem(lab, k)
+            hw.setCurrentIndex(1 if st.get("holderWalls") == "stack" else 0)
+            hw.setToolTip("A rim round the holder that reaches past the tallest tool, so another holder or bin can "
+                          "sit on top. On a Gridfinity plate the rim has a stacking lip, so Gridfinity bins lock on.")
+            hw.currentIndexChanged.connect(
+                lambda _=0: (b["tray"].update(holderWalls=hw.currentData()), self._changed()))
+            sec.add("Outer walls", hw)
         if wm is not None and st["walls"] == "custom":
             wh = LenEdit(doc, st.get("wallH"), placeholder_mm=TT.height(doc, b))
             wh.committed.connect(edit(lambda v: b["tray"].update(wallH=v)))

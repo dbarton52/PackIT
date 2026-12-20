@@ -389,7 +389,8 @@ def tool_pocket(doc, b, t, n):
     if o is None:
         return None
     sh, clr, sink, grab, _ = o
-    z_floor = n["insert"] - sink
+    # a tool whose cord wraps round it sits lower, in the floor of the space the cord winds into
+    z_floor = n["insert"] - TT.tool_drop(doc, b, t, o=o) - sink
     z_top = n["insert"] + 0.5
     cs = TT.outline_cs(sh, clr)
     prism = m3d.Manifold.extrude(cs, z_top - (z_floor - clr - 0.6)).translate((0, 0, z_floor - clr - 0.6))

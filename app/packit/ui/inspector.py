@@ -388,8 +388,30 @@ class Inspector(QWidget):
                            "finger room it gets")
             arr.clicked.connect(lambda: host.edit_shaped(h["id"]))
             sec.add(None, arr)
+            from ..bins import tooltray as TT
+            pd, pb = shaped.pseudo(h["p"])
+            cords = [TT.cord(pd, t)["cord"] for t in pb["tools"] if TT.shape(pd, t["ref"])]
+            cb_ = QPushButton("Power cord…" if not any(c != "none" for c in cords) else
+                              "Power cord: %s…" % dict(TT.CORD_MODES)[next(c for c in cords if c != "none")].lower())
+            cb_.setToolTip("Say where the tool's power cord comes out, where the cord should go (wrapped round the "
+                           "tool, its own well, or a shared bay) and how big that space is")
+            cb_.clicked.connect(lambda: host.cord_shaped(h["id"]))
+            sec.add(None, cb_)
             fl = socket_floor(doc) if doc.grid_on() else FLOOR
-            need = shaped.needed_height(h["p"], fl)
+            rim = QCheckBox("Rim tall enough to stack on top")
+            rim.setToolTip("Raises a rim round the holder past the tallest tool, so another holder or bin can sit "
+                           "on top. On a Gridfinity plate the rim has a stacking lip.")
+            rim.setChecked(shaped.stacks(h["p"]))
+
+            def set_rim(on, fl=fl):
+                def go(x):
+                    x["p"].setdefault("tray", {})["holderWalls"] = "stack" if on else "flush"
+                    x["h"] = shaped.needed_height(x["p"], fl, doc.gf_on())
+                    x["up"] = round(shaped.stick_up(x["p"]), 1)
+                change(go, True)
+            rim.toggled.connect(set_rim)
+            sec.add(None, rim)
+            need = shaped.needed_height(h["p"], fl, doc.gf_on())
             if float(h["h"]) < need - 0.05:
                 sec.note("The deepest pocket needs the holder %s tall; at this height the pockets are cut "
                          "shallower." % M.with_unit(d, need), True)

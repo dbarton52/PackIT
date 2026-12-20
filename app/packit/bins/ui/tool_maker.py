@@ -156,6 +156,22 @@ class _MakerBase(QDialog):
         self.btns.rejected.connect(self.reject)
         self.status = QLabel("")
         self.status.setWordWrap(True)
+        self.cord_cb = QCheckBox("This tool has a power cord: ask me where it comes out and where it should go")
+        self.cord_cb.setToolTip("After saving, PackIT asks where the cord leaves the tool, where to keep the cord "
+                                "(wrapped round the tool, in its own well, or in a shared bay) and how big that "
+                                "space is. Every holder or tray you make with the tool gets it.")
+
+    def accept(self):
+        # ask the cord questions for each tool just saved, and keep the answers with it in My tools
+        if self.cord_cb.isChecked() and self.saved:
+            from .cord_dialog import CordSetupDialog
+            units = getattr(getattr(self, "doc", None), "d", {}).get("units", "mm")
+            for sh in self.saved:
+                dlg = CordSetupDialog(self, sh, (sh.get("defaults") or {}), units)
+                if dlg.exec() and dlg.result is not None:
+                    sh["defaults"] = dict(sh.get("defaults") or {}, **dlg.result)
+                    TL.save(sh)
+        super().accept()
 
     def _say(self, text, bad=False):
         self.status.setText(text)
@@ -242,6 +258,7 @@ class ScanToolDialog(_MakerBase):
         side.addWidget(self.names)
         body.addLayout(side, 2)
         self.lay.addLayout(body, 1)
+        self.lay.addWidget(self.cord_cb)
         self.lay.addWidget(self.status)
         self.lay.addWidget(self.btns)
         self._t = QTimer(self)
@@ -600,6 +617,7 @@ class PhotoToolDialog(_MakerBase):
         side.addWidget(self.names)
         body.addLayout(side, 2)
         self.lay.addLayout(body, 1)
+        self.lay.addWidget(self.cord_cb)
         self.lay.addWidget(self.status)
         self.lay.addWidget(self.btns)
         self.clear_side.setEnabled(False)
@@ -864,6 +882,7 @@ class TemplateToolDialog(_MakerBase):
         self.lay.addLayout(rb)
         self.preview = ProfilePreview()
         self.lay.addWidget(self.preview)
+        self.lay.addWidget(self.cord_cb)
         self.lay.addWidget(self.status)
         self.lay.addWidget(self.btns)
         self._kind_changed()

@@ -1065,7 +1065,8 @@ class MainWindow(QMainWindow):
         if h["geo"] == "shaped":
             # deep enough for the pockets over this plate's sockets
             from .. import shaped
-            h["h"] = max(float(h["h"]), shaped.needed_height(h["p"], self._shaped_floor()))
+            h["h"] = max(float(h["h"]), shaped.needed_height(h["p"], self._shaped_floor(),
+                                                                  self.doc.gf_on()))
         if self.mutate(lambda: doc.holders().append(h)):
             self.sel = h["id"]
             self.refresh()
@@ -1127,7 +1128,7 @@ class MainWindow(QMainWindow):
             # the editor asks while it is still being built, before `made` has it
             tools = (made[0].wdoc if made else tdoc).d.get("tools")
             p = shaped.from_pseudo({}, bb, tools)
-            return shaped.needed_height(p, fl), shaped.stick_up(p)
+            return shaped.needed_height(p, fl, d.gf_on()), shaped.stick_up(p)
         ed = TrayEditor(self, tdoc, b, holder=heights)
         made.append(ed)
         if not ed.exec() or not ed.result:
@@ -1137,7 +1138,7 @@ class MainWindow(QMainWindow):
         def go():
             hh = self.doc.find(hid)
             shaped.from_pseudo(hh["p"], nb, shapes)
-            hh["h"] = shaped.needed_height(hh["p"], fl)
+            hh["h"] = shaped.needed_height(hh["p"], fl, self.doc.gf_on())
             hh["up"] = round(shaped.stick_up(hh["p"]), 1)
         if self.mutate(go):
             hh = self.doc.find(hid)
@@ -1146,6 +1147,59 @@ class MainWindow(QMainWindow):
                          hh["name"], True)
             else:
                 self.say("Updated the pockets in %s." % h["name"])
+
+    def cord_shaped(self, hid):
+        """Ask the power-cord questions (where it comes out, where it goes, how big) for each tool in a holder of
+        shaped pockets, and keep the answers with the tool in My tools too."""
+        from .. import shaped
+        from ..bins import tooltray as TT
+        from ..bins.ui import tool_library as TL
+        from ..bins.ui.cord_dialog import CordSetupDialog
+        h = self.doc.find(hid)
+        if h is None or h["geo"] != "shaped" or not h["p"].get("tools"):
+            return
+        tdoc, b = shaped.pseudo(h["p"], self.doc.d["units"])
+        answers = []
+        for i, t in enumerate(b["tools"]):
+            sh = TT.shape(tdoc, t["ref"])
+            if sh is None:
+                continue
+            dlg = CordSetupDialog(self, sh, TT.cord(tdoc, t), self.doc.d["units"])
+            if not dlg.exec() or dlg.result is None:
+                return
+            answers.append((i, sh, dlg.result))
+        fl = self._shaped_floor()
+
+        def go():
+            hh = self.doc.find(hid)
+            for i, sh, res in answers:
+                hh["p"]["tools"][i].update(res)
+            # grow the holder if the cord's space no longer fits inside it
+            d = self.doc
+            rounds = (d.grid_on() and d.plate["roundGrid"]) or (d.gf_on() and not hh["p"].get("fit"))
+            nd, nb = shaped.pseudo(hh["p"], d.d["units"], cell=d.pitch() if rounds else None)
+            if any("wall" in m for m, _ in TT.problems(nd, nb)):
+                TT.size_to_tools(nd, nb)
+                shaped.from_pseudo(hh["p"], nb, nd.d.get("tools"))
+            hh["h"] = shaped.needed_height(hh["p"], fl, self.doc.gf_on())
+            hh["up"] = round(shaped.stick_up(hh["p"]), 1)
+        if self.mutate(go):
+            for _, sh, res in answers:
+                if TL.find(sh.get("id")) is not None:
+                    try:
+                        TL.save(dict({k: v for k, v in sh.items() if not k.startswith("_")},
+                                     defaults=dict(sh.get("defaults") or {}, **res)))
+                    except Exception:
+                        traceback.print_exc()
+            hh = self.doc.find(hid)
+            msgs = shaped.problems(hh["p"])
+            if msgs:
+                self.say("%s: %s Press Arrange tools and pockets… to make room (Size the bin to the tools)." %
+                         (hh["name"], msgs[0]), True)
+            elif not self.doc.fits(hh):
+                self.say("%s now overlaps something or runs past the plate. It's outlined in red." % hh["name"], True)
+            else:
+                self.say("Set up the cord storage in %s." % hh["name"])
 
     def _custom_added(self, c):
         self.mutate(lambda: self.doc.d["custom"].append(c))

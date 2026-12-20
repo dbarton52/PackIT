@@ -338,7 +338,18 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         cuts = []
         if geo == "shaped":
             from . import shaped
-            cav = shaped.cavity(p, H, fl)
+            top = H
+            if shaped.stacks(p):
+                # a rim round the holder, tall enough to clear the tools, so another holder or bin sits on it
+                gf = doc.gf_on()
+                top = max(fl + 1.0, H - shaped.rise(p, gf))
+                ins = shaped.rim_inset(p)
+                r = max(0.5, (GF_BIN_R if gf else 2.0) - ins)
+                cuts.append(prism(cs_poly(PL.rounded_rect(ins, ins, uw - 2 * ins, ud - 2 * ins, r, 6)), top - 0.01,
+                                  H + 1))
+                if gf and H - top > M.GF_LIP + 1.0:
+                    cuts.append(gf_lip_cut(uw, ud, H))
+            cav = shaped.cavity(p, top, fl)
             if cav is not None:
                 cuts.append(cav.translate((ox, oy, 0)))
         elif geo in ("cup", "gfbin"):

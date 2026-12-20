@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.0
+
+- **Cut down an area of the top.** In the tool tray editor, and in **Arrange tools and pockets…** for a shaped holder in a tool box, **Cut down an area** lets you choose which part of the top to cut down:
+  - **Round the selected tool**: an area that follows the tool's outline, 12 mm out from its pocket;
+  - **Draw a rectangle**: drag one out on the bin;
+  - **Draw an outline**: click round the area, then double-click or press Enter to finish (Backspace takes the last point away, Esc cancels).
+  Click an area to select it, then type how far to cut it down under **Cut down by** (10 mm to start). Any tool whose middle is inside the area sits lower by the same amount, so a shallow tool such as a soldering iron no longer sits on a block of plastic. Drag an area to move it, or press Delete to remove it. The holder gets deeper if an area needs it, and an area that reaches the outer wall just stops there.
+- **Holes for spare tips, bits and small parts.** **Add a hole** and click where it goes. Select a hole to set its **Diameter** (or switch it to a rectangle) and **How deep** it goes. A hole inside a cut-down area starts from that area's floor. **Add 3 more →** (or **↑**) copies it into a row, 4 mm apart. The checks flag a hole that runs into a tool or the outer wall. The holes and areas show on the tool box plan too.
+
 ## 2.8.1
 
 - **Fixed: Lower it by was greyed out for a tool whose cord wraps round it.** It now works for those tools too, on top of the wrap: the tool and the space its cord winds into both go down by that much, and the top is cut down round it as for any lowered tool. **Pocket lowered by** under Cord still sets how deep the wrap space is.

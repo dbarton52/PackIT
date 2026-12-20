@@ -234,3 +234,113 @@ def test_choose_where_its_cut_from_the_holder_panel(monkeypatch):
     assert not w.doc.split_plan(w.doc.find(h["id"])).get("manual")
     w.dirty = False
     w.close()
+
+
+# ---------------------------------------------------------------- drawn areas and holes
+def test_area_round_a_tool_sinks_it_and_the_top():
+    from packit import shaped
+    from packit.bins import tooltray as TT
+    p = _tray()
+    d, b = shaped.pseudo(p)
+    t = b["tools"][1]
+    before = TT.pocket_depth(d, b, t)
+    a = TT.area_round_tool(d, b, t)
+    assert a["kind"] == "area" and a["shape"] == "poly" and len(a["pts"]) > 8
+    a["depth"] = 14.0
+    TT.cuts(b).append(a)
+    assert TT.area_drop(b, t) == 14.0
+    assert TT.pocket_depth(d, b, t) == pytest.approx(before + 14.0)
+    assert TT.area_drop(b, b["tools"][0]) == 0.0           # the other tool isn't in it
+    p2 = shaped.from_pseudo(copy.deepcopy(p), b, d.d["tools"])
+    assert p2["tray"]["cuts"][0]["depth"] == 14.0
+    H = shaped.needed_height(p2, 1.6)
+    assert shaped.cavity(p2, H, 1.6).volume() > shaped.cavity(p, H, 1.6).volume() + 2000
+    # it shows on the plan
+    assert len(shaped.outlines(p2)) > len(shaped.outlines(p))
+
+
+def test_rectangle_area_and_holes_cut_into_the_holder():
+    from packit import shaped
+    from packit.bins import tooltray as TT
+    p = _tray()
+    p["w"], p["d"] = 260.0, 160.0
+    d, b = shaped.pseudo(p)
+    TT.cuts(b).append({"kind": "area", "shape": "rect", "x": 230.0, "y": 80.0, "w": 40.0, "h": 120.0, "depth": 8.0})
+    h = {"kind": "hole", "shape": "circle", "x": 225.0, "y": 40.0, "d": 6.0, "depth": 25.0}
+    TT.cuts(b).append(h)
+    more = TT.copy_hole(b, h, 3, "y")
+    assert [c["y"] for c in more] == [50.0, 60.0, 70.0]
+    parts = TT.shape_parts(b)
+    holes = [q for q in parts if q["kind"] == "hole"]
+    assert len(holes) == 4 and all(q["top"] == 8.0 and q["depth"] == 33.0 for q in holes)
+    assert TT.cuts_depth(b) == 33.0
+    assert not [m for m, _ in TT.problems(d, b) if "hole" in m.lower()]
+    p2 = shaped.from_pseudo(copy.deepcopy(p), b, d.d["tools"])
+    assert shaped.depth(p2) >= 33.0
+    H = shaped.needed_height(p2, 1.6)
+    cav = shaped.cavity(p2, H, 1.6)
+    # the holes go all the way down: the cavity reaches within a few mm of the floor under them
+    assert cav.bounding_box()[2] <= H - 33.0 + 0.01
+
+
+def test_hole_running_into_a_tool_or_wall_is_flagged():
+    from packit import shaped
+    from packit.bins import tooltray as TT
+    p = _tray()
+    d, b = shaped.pseudo(p)
+    t = b["tools"][0]
+    TT.cuts(b).append({"kind": "hole", "shape": "circle", "x": t["x"], "y": t["y"], "d": 6.0, "depth": 10.0})
+    TT.cuts(b).append({"kind": "hole", "shape": "circle", "x": 0.5, "y": 0.5, "d": 6.0, "depth": 10.0})
+    msgs = [m for m, _ in TT.problems(d, b)]
+    assert any(m.startswith("A hole runs into “") for m in msgs)
+    assert "A hole runs into the bin wall." in msgs
+
+
+def test_tray_editor_draws_areas_and_holes(qapp):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+    from packit import shaped
+    from packit.bins import tooltray as TT
+    from packit.bins.ui.tray_editor import TrayEditor
+    p = _tray()
+    tdoc, b = shaped.pseudo(p)
+    ed = TrayEditor(None, tdoc, b, holder=lambda bb: (30.0, 0.0))
+    ed.resize(1300, 850)
+    ed.show()
+    cv = ed.canvas
+    # a hole where you click
+    cv.set_mode("hole")
+    pt = cv.to(20.0, 20.0).toPoint()
+    QTest.mouseClick(cv, Qt.LeftButton, Qt.NoModifier, pt)
+    cl = TT.cuts(ed.b)
+    assert len(cl) == 1 and cl[0]["kind"] == "hole" and abs(cl[0]["x"] - 20) < 1 and cv.csel == 0
+    # its panel copies it into a row
+    from PySide6.QtWidgets import QPushButton
+    btn = [w for w in ed.findChildren(QPushButton) if w.text() == "more →"]
+    assert btn
+    btn[0].click()
+    assert len(TT.cuts(ed.b)) == 4
+    # a rectangle dragged out
+    cv.set_mode("rect")
+    a, z = cv.to(60.0, 20.0).toPoint(), cv.to(120.0, 60.0).toPoint()
+    QTest.mousePress(cv, Qt.LeftButton, Qt.NoModifier, a)
+    QTest.mouseMove(cv, z)
+    QTest.mouseRelease(cv, Qt.LeftButton, Qt.NoModifier, z)
+    r = TT.cuts(ed.b)[-1]
+    assert r["kind"] == "area" and r["shape"] == "rect" and abs(r["w"] - 60) < 1.5 and abs(r["h"] - 40) < 1.5
+    # an outline clicked round, finished with Enter
+    cv.set_mode("poly")
+    for x, y in ((150, 20), (190, 20), (190, 60)):
+        QTest.mouseClick(cv, Qt.LeftButton, Qt.NoModifier, cv.to(x, y).toPoint())
+    QTest.keyClick(cv, Qt.Key_Return)
+    assert TT.cuts(ed.b)[-1]["shape"] == "poly" and len(TT.cuts(ed.b)[-1]["pts"]) == 3
+    # round the selected tool, then delete it with the Delete key
+    cv.sel = 1
+    ed._area_round_tool()
+    assert TT.cuts(ed.b)[-1]["shape"] == "poly" and cv.csel == len(TT.cuts(ed.b)) - 1
+    n = len(TT.cuts(ed.b))
+    QTest.keyClick(cv, Qt.Key_Delete)
+    assert len(TT.cuts(ed.b)) == n - 1
+    ed._apply()
+    nb, _ = ed.result
+    assert len(nb["tray"]["cuts"]) == n - 1

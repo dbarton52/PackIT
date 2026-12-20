@@ -44,9 +44,10 @@ class LibItem(QFrame):
     """One draggable row. Dragging is driven here (mouse grabbed) and forwarded to the
     plan view, so R can turn the holder while it's being dragged."""
 
-    def __init__(self, panel, entry, sub, removable=None):
+    def __init__(self, panel, entry, sub, removable=None, menu=None):
         super().__init__()
         self.panel, self.entry = panel, entry
+        self._menu = menu or ([("Delete…", removable)] if removable is not None else [])
         self.setCursor(Qt.OpenHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setObjectName("LibItem")
@@ -71,7 +72,7 @@ class LibItem(QFrame):
         if removable is not None:
             x = QToolButton()
             x.setIcon(icon("x", C["ink3"]))
-            x.setToolTip("Remove from my holders")
+            x.setToolTip("Delete from My holders")
             x.setCursor(Qt.ArrowCursor)
             x.clicked.connect(removable)
             lay.addWidget(x)
@@ -83,6 +84,15 @@ class LibItem(QFrame):
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self._press = e.globalPosition().toPoint()
+
+    def contextMenuEvent(self, e):
+        if not self._menu:
+            return
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        for text, fn in self._menu:
+            m.addAction(text, fn)
+        m.exec(e.globalPos())
 
     def mouseMoveEvent(self, e):
         g = e.globalPosition().toPoint()
@@ -257,7 +267,10 @@ class LibraryPanel(QWidget):
                     cache[k] = shaped.lib_entry(sh, doc.d["units"])
                 except Exception:
                     continue
-            lay.addWidget(LibItem(self, cache[k], self._sub(cache[k])))
+            it = LibItem(self, cache[k], self._sub(cache[k]),
+                         menu=[("Delete from My tools…", lambda _=False, sh=sh: self.host.delete_shaped_tool(sh))])
+            it.setToolTip(it.toolTip() + " Right-click to delete it from My tools.")
+            lay.addWidget(it)
         if not tools:
             n = QLabel("Save a tool once and use it here and in drawers of bins: its pocket follows the tool's "
                        "underside, so it sits snugly.")

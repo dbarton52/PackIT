@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.1
+
+- **Delete saved holders and tools for good.** Each delete asks first and can't be undone. Holders and pockets already in a box or tray keep their shape.
+  - **Tool box, My holders** (holders traced from a scan, photo or drawing, and saved holders): the ✕ or right-click **Delete…** now removes the holder everywhere. Before, it came back when you opened a layout saved earlier, switched to another box, or pressed Ctrl+Z.
+  - **Tool box, My tools: shaped pockets**: right-click a tool and choose **Delete from My tools…**.
+  - **Tool tray editor and Arrange tools and pockets…**: right-click a tool in the **My tools** list and choose **Delete from My tools…**. A deleted tool no longer lingers in that list unless a pocket in the layout still uses it (it's then marked as only in this layout).
+  - Drawer of bins: right-click a tool under **My tools** and choose **Delete**, as before.
+
 ## 2.6.0
 
 - **Room for power cords.** Select a corded tool in a tool tray (or in **Arrange tools and pockets…** for a shaped holder in a tool box) and choose where its cord goes under **Cord**:

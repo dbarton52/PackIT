@@ -248,6 +248,8 @@ class TrayEditor(QDialog):
         self.lib.setToolTip("Your saved tool shapes. Double-click one, or select it and press Add to bin.")
         self.lib.setIconSize(QSize(56, 30))
         self.lib.itemDoubleClicked.connect(lambda it: self._add(it.data(Qt.UserRole)))
+        self.lib.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lib.customContextMenuRequested.connect(self._lib_menu)
         left.addWidget(self.lib, 1)
         addb = QPushButton("Add to bin")
         addb.setObjectName("Primary")
@@ -309,9 +311,11 @@ class TrayEditor(QDialog):
         self.lib.clear()
         tools = TL.load_all()
         seen = {s["id"] for s in tools}
-        # tools in this layout that aren't in the library (a file from another PC) are offered too
+        # tools this layout uses that aren't in the library (a file from another PC) are offered too; a tool
+        # deleted from My tools that nothing here uses any more isn't
+        used = {t.get("ref") for bb in self.wdoc.all_bins() + [self.b] for t in bb.get("tools") or []}
         for s in (self.wdoc.d.get("tools") or {}).values():
-            if s["id"] not in seen:
+            if s["id"] not in seen and s["id"] in used:
                 tools.append(dict(s, _layout_only=True))
         cat = None
         for s in tools:
@@ -325,12 +329,47 @@ class TrayEditor(QDialog):
                 self.lib.addItem(hd)
             it = QListWidgetItem(thumb_icon(s), "%s\n%s" % (s.get("name") or "Tool", TL.describe(s, self.wdoc.d)))
             it.setData(Qt.UserRole, s)
-            it.setToolTip(TL.describe(s, self.wdoc.d))
+            it.setToolTip(TL.describe(s, self.wdoc.d) + (
+                "\nOnly in this layout (not saved in My tools)" if s.get("_layout_only") else
+                "\nRight-click to delete it from My tools"))
             self.lib.addItem(it)
         if not tools:
             it = QListWidgetItem("No tools yet. Use New tool… to add one.")
             it.setFlags(Qt.NoItemFlags)
             self.lib.addItem(it)
+
+    def _lib_menu(self, pos):
+        it = self.lib.itemAt(pos)
+        s = it.data(Qt.UserRole) if it is not None else None
+        if not s or s.get("_layout_only"):
+            return
+        m = QMenu(self)
+        m.addAction("Add to bin", lambda: self._add(s))
+        m.addSeparator()
+        m.addAction("Delete from My tools…", lambda: self._delete_saved(s))
+        m.exec(self.lib.viewport().mapToGlobal(pos))
+
+    def _delete_saved(self, s, ask=True):
+        """Delete a saved tool from My tools (its .bintool file). Pockets already using it keep their shape."""
+        name = s.get("name") or "this tool"
+        if ask and QMessageBox.question(
+                self, "Delete tool",
+                "Delete %s from My tools?\n\nIt's removed from every layout's tool list. Pockets already using "
+                "it keep their shape. This can't be undone." % name,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            TL.delete(s["id"])
+        except OSError as e:
+            QMessageBox.warning(self, "Delete tool", "Couldn't delete %s:\n%s" % (name, e))
+            return
+        self._fill_lib()
+        lib = getattr(self.host, "library", None)
+        if lib is not None:
+            try:
+                lib.rebuild()
+            except Exception:
+                traceback.print_exc()
 
     def _new(self, kind):
         from .tool_maker import PhotoToolDialog, ScanToolDialog, TemplateToolDialog

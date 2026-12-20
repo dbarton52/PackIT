@@ -388,6 +388,15 @@ class Inspector(QWidget):
                            "finger room it gets")
             arr.clicked.connect(lambda: host.edit_shaped(h["id"]))
             sec.add(None, arr)
+            from ..bins import tooltray as TT
+            pd, pb = shaped.pseudo(h["p"])
+            cords = [TT.cord(pd, t)["cord"] for t in pb["tools"] if TT.shape(pd, t["ref"])]
+            cb_ = QPushButton("Power cord…" if not any(c != "none" for c in cords) else
+                              "Power cord: %s…" % dict(TT.CORD_MODES)[next(c for c in cords if c != "none")].lower())
+            cb_.setToolTip("Say where the tool's power cord comes out, where the cord should go (wrapped round the "
+                           "tool, its own well, or a shared bay) and how big that space is")
+            cb_.clicked.connect(lambda: host.cord_shaped(h["id"]))
+            sec.add(None, cb_)
             fl = socket_floor(doc) if doc.grid_on() else FLOOR
             rim = QCheckBox("Rim tall enough to stack on top")
             rim.setToolTip("Raises a rim round the holder past the tallest tool, so another holder or bin can sit "

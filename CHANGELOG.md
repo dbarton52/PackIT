@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.1
+
+- **PackIT now asks about the cord where you'd expect it.** In 2.7.0 the cord questions were only in the tool tray editor and **Arrange tools and pockets…**, after picking a tool and changing **Cord**, so making a holder for a corded tool looked the same as before. Now they come up in three more places:
+  - **Adding a tool** (from a 3D scan, photos or measurements): tick **This tool has a power cord** above **Save to my tools**. After saving, one window asks all three things: where the cord comes out (click the spot on the tool's edge), where it should go (**Wrap it round the tool**, **Own cord well** or **Shared cord bay**), and how big (the cord's size, and the space's size, which you can leave blank to fit the cord). The answers are saved with the tool, so every holder or tray you make with it gets them.
+  - **A shaped holder in a tool box**: the holder's panel has a **Power cord…** button under **Arrange tools and pockets…** that asks the same questions for the tool in it. The holder gets deeper, and wider if it needs to, to fit, and the answers are saved with the tool in My tools too.
+  - **The tool tray editor**: choosing a **Cord** storage for a tool, or pressing **Set up the cord…**, opens the same window.
+
 ## 2.7.0
 
 - **Say where the cord comes out.** When you give a tool a cord (under **Cord** in the tool tray editor, or in **Arrange tools and pockets…** for a shaped holder in a tool box), PackIT now asks where the cord leaves the tool: click the spot on the tool's outline, such as the strain relief on the back of a soldering station's power supply. The channel to the cord's storage starts right there and runs straight out from that edge, whichever side it's on, so a cord out of the back no longer has to come out of an end. **Cord leaves the …** under Cord opens the same window to move it, and an orange dot on the plan shows it. **Use these cord settings whenever I add this tool** remembers the spot too. Tools set up before still use the middle of the end you chose.

@@ -481,7 +481,7 @@ class TrayEditor(QDialog):
             t.update(cord=new)
             # the first time a tool gets a cord, ask where it comes out
             if new != "none" and TT.cord(doc, t).get("cordAt") is None and o is not None:
-                self._pick_exit(t, o[0], ask=True)
+                self._setup_cord(t, o[0])
             self._changed()
         mode.currentIndexChanged.connect(set_mode)
         sec.add("Cord", mode)
@@ -511,6 +511,10 @@ class TrayEditor(QDialog):
         dia.committed.connect(edit(lambda v: t.update(cordDia=v)))
         sec.add("Thickness", dia)
         if o is not None:
+            again = QPushButton("Set up the cord…")
+            again.setToolTip("Answer the cord questions again: where it comes out, where it goes, how big")
+            again.clicked.connect(lambda _=False: (self._setup_cord(t, o[0]), self._changed()))
+            sec.add(None, again)
             at = QPushButton("Cord leaves the %s%s…" % (TT.exit_side(o[0], c), "" if c.get("cordAt") else
                                                          " (middle)"))
             at.setToolTip("Click the spot on the tool's outline where its power cord comes out. The channel to "
@@ -581,6 +585,15 @@ class TrayEditor(QDialog):
                 traceback.print_exc()
             self._fill_lib()
         self._changed()
+
+    def _setup_cord(self, t, sh):
+        """Ask the three cord questions (where it comes out, where it goes, how big) for a placed tool."""
+        from .cord_dialog import CordSetupDialog
+        dlg = CordSetupDialog(self, sh, TT.cord(self.wdoc, t), self.wdoc.d.get("units", "mm"))
+        if dlg.exec() and dlg.result is not None:
+            t.update(dlg.result)
+            return True
+        return False
 
     def _pick_exit(self, t, sh, ask=False):
         """Ask where the tool's cord comes out (a click on its outline). ask: the tool has just been given a

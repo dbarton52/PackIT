@@ -439,14 +439,15 @@ def test_editor_asks_where_the_cord_comes_out_and_offers_the_rim(monkeypatch):
 
     def fake_dialog_exec(dlg):
         asked.append(dlg.windowTitle())
-        # a click on the back edge, 20 mm right of the middle
+        # a click on the back edge, 20 mm right of the middle; the storage the person just chose is preselected
         sh = dlg.canvas.sh
         x0, y0, x1, y1 = TT._bbox(sh)
         dlg.canvas.c["cordAt"] = list(TT.snap_to_outline(sh, (x0 + x1) / 2 + 20, y1 + 2)[:2])
-        dlg._say()
+        assert dlg.mode.currentData() == "wrap"
+        dlg._refresh()
         dlg._ok()
         return True
-    monkeypatch.setattr(cord_dialog.CordExitDialog, "exec", fake_dialog_exec)
+    monkeypatch.setattr(cord_dialog.CordSetupDialog, "exec", fake_dialog_exec)
 
     def fake_exec(ed):
         ed.canvas.sel = 0
@@ -471,5 +472,75 @@ def test_editor_asks_where_the_cord_comes_out_and_offers_the_rim(monkeypatch):
     assert hh["p"]["tools"][0]["cord"] == "wrap" and shaped.stacks(hh["p"])
     assert hh["up"] == 0.0 and hh["h"] == pytest.approx(shaped.needed_height(hh["p"], w._shaped_floor(),
                                                                                 w.doc.gf_on()))
+    w.dirty = False
+    w.close()
+
+
+def _answer(mode="wrap", at_back=True, size=None):
+    def fake(dlg):
+        sh = dlg.canvas.sh
+        x0, y0, x1, y1 = TT._bbox(sh)
+        if at_back:
+            dlg.canvas.c["cordAt"] = list(TT.snap_to_outline(sh, (x0 + x1) / 2, y1 + 1)[:2])
+        dlg.mode.setCurrentIndex(dlg.mode.findData(mode))
+        if size:
+            dlg._set(dlg._size_keys()[0], size[0], blank_ok=True)
+            dlg._set(dlg._size_keys()[1], size[1], blank_ok=True)
+        dlg._ok()
+        return True
+    return fake
+
+
+def test_cord_setup_dialog_asks_all_three():
+    from packit.bins.ui.cord_dialog import CordSetupDialog
+    sh = _box_tool()
+    dlg = CordSetupDialog(None, sh, {}, "mm")
+    assert dlg.mode.currentData() == "wrap"           # a new cord starts with wrapping it round the tool
+    assert dlg.a.e.placeholderText() and dlg.b.e.placeholderText()
+    assert "lower" in dlg.summary.text()
+    dlg.mode.setCurrentIndex(dlg.mode.findData("well"))
+    assert dlg.place.isEnabled() and "well" in dlg.summary.text()
+    dlg.pre.setCurrentIndex(dlg.pre.findData("heavy"))
+    _answer("wrap", size=(20.0, 14.0))(dlg)
+    r = dlg.result
+    assert r["cord"] == "wrap" and r["cordWrapW"] == 20.0 and r["cordWrapDepth"] == 14.0
+    assert r["cordLen"] == pytest.approx(3048.0) and r["cordDia"] == pytest.approx(9.0)
+    assert TT.exit_side(sh, r) == "back"
+
+
+def test_new_tool_dialog_asks_about_the_cord(monkeypatch):
+    from packit.bins import model as BM
+    from packit.bins.ui import cord_dialog, tool_maker
+    monkeypatch.setattr(cord_dialog.CordSetupDialog, "exec", _answer("wrap"))
+    dlg = tool_maker.TemplateToolDialog(None, BM.Doc())
+    dlg.cord_cb.setChecked(True)
+    dlg._save()
+    assert dlg.saved
+    dfl = dlg.saved[0]["defaults"]
+    assert dfl["cord"] == "wrap" and dfl["cordAt"] is not None
+    from packit.bins.ui import tool_library as TL
+    assert TL.find(dlg.saved[0]["id"])["defaults"]["cord"] == "wrap"
+
+
+def test_holder_panel_power_cord_button(monkeypatch):
+    from packit import model as PM, shaped
+    from packit.bins.ui import cord_dialog
+    from packit.ui.main_window import MainWindow
+    w = MainWindow(None)
+    w.doc = PM.sample_doc()
+    w._after_load(False)
+    del w.doc.holders()[:]
+    w.auto_place(shaped.lib_entry(_box_tool()))
+    h = w.doc.holders()[-1]
+    h0 = float(h["h"])
+    w0 = h["p"]["w"]
+    monkeypatch.setattr(cord_dialog.CordSetupDialog, "exec", _answer("wrap"))
+    w.cord_shaped(h["id"])
+    hh = w.doc.find(h["id"])
+    t = hh["p"]["tools"][0]
+    assert t["cord"] == "wrap" and t["cordAt"] is not None
+    # deeper for the lowered pocket, and grown to fit the space round the tool
+    assert float(hh["h"]) > h0 and hh["p"]["w"] > w0
+    assert not shaped.problems(hh["p"]), shaped.problems(hh["p"])
     w.dirty = False
     w.close()

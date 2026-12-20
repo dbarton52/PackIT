@@ -9,7 +9,9 @@ A shaped holder's parameters (h["p"]):
                  x, y is the tool's centre from the holder's front-left corner, y towards the back
   p["shapes"] = {ref: tool shape}, copies of the library tools, so a layout opens the same on any computer
   p["tray"]   = tray settings (bins.tooltray.TRAY_DEFAULTS; "tops", "protrude", the finger channel and the
-                 shared cord bay matter here)
+                 shared cord bay matter here), and "holderWalls": "flush" (the default: the tools stick up and
+                 the box lid closes over them) or "stack" (a rim round the holder tall enough to clear the
+                 tools, so another holder or bin can sit on top; on a Gridfinity plate it has a stacking lip)
   p["w"], p["d"] = the holder's size
 
 No Qt.
@@ -26,7 +28,9 @@ UNDER = TT.UNDER
 def tray_settings(p):
     s = dict(TT.TRAY_DEFAULTS)
     s.update(p.get("tray") or {})
-    s["walls"] = "flush"                # a holder has no stacking walls; the box lid closes over it
+    # a plain holder has no walls of its own (the box lid closes over the tools); a stacking one has a rim
+    s["holderWalls"] = "stack" if s.get("holderWalls") == "stack" else "flush"
+    s["walls"] = "clear" if s["holderWalls"] == "stack" else "flush"
     s["channel"] = s.get("channel") if s.get("channel") in ("x", "y") else "none"
     return s
 
@@ -62,7 +66,7 @@ def from_pseudo(p, b, shapes):
 def depth(p):
     """How deep the deepest pocket goes below the top, clearance and the floor under it included."""
     d, b = pseudo(p)
-    deep = [o[2] + o[1] for o in (TT.tool_opts(d, b, t) for t in b["tools"]) if o]
+    deep = [TT.pocket_depth(d, b, t) for t in b["tools"] if TT.shape(d, t["ref"])]
     deep += [TT.cord_depth(d, b, t) for t in b["tools"] if TT.shape(d, t["ref"])]
     bs = TT.bay_size(d, b)
     if bs:
@@ -70,15 +74,41 @@ def depth(p):
     return max(deep or [5.0]) + UNDER
 
 
-def needed_height(p, floor):
-    """The holder height that leaves `floor` mm of material under the deepest pocket."""
-    return round(depth(p) + floor, 1)
+def stacks(p):
+    """True when the holder has a rim tall enough for another holder or bin to sit on top."""
+    return tray_settings(p)["holderWalls"] == "stack"
+
+
+def tools_up(p):
+    """How far the tallest tool sticks up above the pockets' top surface (mm)."""
+    d, b = pseudo(p)
+    return max([TT.tool_up(d, b, t) for t in b["tools"] if TT.shape(d, t["ref"])] or [0.0])
+
+
+def rim_inset(p):
+    """How thick a stacking holder's rim is (mm in from its outside edge)."""
+    d, b = pseudo(p)
+    return TT.inner_inset(d, b)
+
+
+def rise(p, gf=False):
+    """How far a stacking holder's rim reaches above the pockets' top surface: past the tallest tool,
+    and on a Gridfinity plate high enough for the stacking lip too. 0 for a plain holder."""
+    if not stacks(p):
+        return 0.0
+    from .model import GF_LIP
+    return tools_up(p) + TT.TOP_ROOM + (GF_LIP if gf else 0.0)
+
+
+def needed_height(p, floor, gf=False):
+    """The holder height that leaves `floor` mm of material under the deepest pocket (and, for a stacking
+    holder, a rim that clears the tools; gf: the plate is Gridfinity, so the rim has a stacking lip)."""
+    return round(depth(p) + floor + rise(p, gf), 1)
 
 
 def stick_up(p):
-    """How far the tallest tool sticks up above the holder (mm)."""
-    d, b = pseudo(p)
-    return max([o[4] for o in (TT.tool_opts(d, b, t) for t in b["tools"]) if o] or [0.0])
+    """How far the tallest tool sticks up above the holder (mm): 0 when it has a stacking rim."""
+    return 0.0 if stacks(p) else tools_up(p)
 
 
 _OUT = {}
@@ -123,8 +153,9 @@ def problems(p):
 
 
 def cavity(p, H, floor):
-    """The pockets as one solid in the holder's plan frame (y down), for a holder H tall with at least
-    `floor` mm of material under them. None when it has no tools."""
+    """The pockets as one solid in the holder's plan frame (y down), cut down from a top surface H above
+    the holder's bottom with at least `floor` mm of material under them. None when it has no tools.
+    (For a stacking holder H is the pockets' surface, below the rim; see solids.holder_solid.)"""
     import manifold3d as m3d
     from .bins import geometry as G
     d, b = pseudo(p)

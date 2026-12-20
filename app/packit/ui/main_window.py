@@ -1065,7 +1065,8 @@ class MainWindow(QMainWindow):
         if h["geo"] == "shaped":
             # deep enough for the pockets over this plate's sockets
             from .. import shaped
-            h["h"] = max(float(h["h"]), shaped.needed_height(h["p"], self._shaped_floor()))
+            h["h"] = max(float(h["h"]), shaped.needed_height(h["p"], self._shaped_floor(),
+                                                                  self.doc.gf_on()))
         if self.mutate(lambda: doc.holders().append(h)):
             self.sel = h["id"]
             self.refresh()
@@ -1127,7 +1128,7 @@ class MainWindow(QMainWindow):
             # the editor asks while it is still being built, before `made` has it
             tools = (made[0].wdoc if made else tdoc).d.get("tools")
             p = shaped.from_pseudo({}, bb, tools)
-            return shaped.needed_height(p, fl), shaped.stick_up(p)
+            return shaped.needed_height(p, fl, d.gf_on()), shaped.stick_up(p)
         ed = TrayEditor(self, tdoc, b, holder=heights)
         made.append(ed)
         if not ed.exec() or not ed.result:
@@ -1137,7 +1138,7 @@ class MainWindow(QMainWindow):
         def go():
             hh = self.doc.find(hid)
             shaped.from_pseudo(hh["p"], nb, shapes)
-            hh["h"] = shaped.needed_height(hh["p"], fl)
+            hh["h"] = shaped.needed_height(hh["p"], fl, self.doc.gf_on())
             hh["up"] = round(shaped.stick_up(hh["p"]), 1)
         if self.mutate(go):
             hh = self.doc.find(hid)

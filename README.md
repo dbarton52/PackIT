@@ -76,6 +76,8 @@ Drag a tool from **My tools** onto the drawer for a tray sized to it, or onto an
 
 **Edit cutout…** (select a tool in the tray, or right-click it in My tools) tidies a tool's cutout without touching the scan: choose a flat floor or one that follows the underside, fill gaps in the outline, smooth or straighten it, keep only the largest piece, erase or add with a brush, and set the pocket's starting depth, clearance and finger room. Edits can be changed or undone later.
 
+**Deleting a saved tool or holder.** Right-click a tool in **My tools** (in the library of a drawer of bins or a tool box, or in the tool list of the tray editor) and choose **Delete**. In a tool box, delete a holder under **My holders** with its ✕ or by right-clicking it. PackIT asks first; holders and pockets already in a layout keep their shape.
+
 Tools stick up above the insert. Choose **Outer walls: tall enough to stack** and the walls rise so another bin can sit on top without touching them, or **Low** to leave them open. Pocket outlines export as SVG (from the tray or a single tool) for Fusion 360.
 
 Saved tools live in `%APPDATA%\PackIT\Tools` as `.bintool` files. The first time PackIT 2.0 opens it copies in any tools you saved in BinMaker; layouts keep their own copy, so they open the same on any PC. Older single-scan **Tool cutout bins** still open and print as before.

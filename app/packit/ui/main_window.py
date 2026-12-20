@@ -4,6 +4,7 @@ the 'host' the plan view, library and inspector call into."""
 import copy
 import json
 import os
+import time
 import traceback
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
@@ -415,16 +416,42 @@ class MainWindow(QMainWindow):
             cs = []
         if not isinstance(cs, list):
             return
+        gone = self._deleted_customs()
+        self._drop_deleted_customs(docs)
         for doc in (docs or [self.doc]):
             if X.is_bins(doc):
                 continue
             have = {c.get("key") for c in doc.d["custom"]}
             for c in cs:
-                if isinstance(c, dict) and c.get("geo") in M.GEO_NAMES and c.get("key") not in have:
+                if (isinstance(c, dict) and c.get("geo") in M.GEO_NAMES and c.get("key") not in have
+                        and c.get("key") not in gone):
                     doc.d["custom"].append(c)
 
+    def _deleted_customs(self):
+        """Keys of My holders the user deleted. A layout saved before the delete still lists them, so they're
+        left out whenever a layout is opened (and after an undo) instead of coming back."""
+        try:
+            gone = json.loads(self.settings.value("library/custom_deleted", "") or "[]")
+        except Exception:
+            gone = []
+        return {k for k in gone if isinstance(k, str)} if isinstance(gone, list) else set()
+
+    def _drop_deleted_customs(self, docs=None):
+        gone = self._deleted_customs()
+        if not gone:
+            return
+        for doc in (docs or [self.doc]):
+            if not X.is_bins(doc):
+                doc.d["custom"] = [c for c in doc.d["custom"] if c.get("key") not in gone]
+
+    def _insert_docs(self):
+        docs = [b["doc"] for b in getattr(self, "boxes", []) if b.get("kind") == "insert"]
+        return docs if any(d is self.doc for d in docs) else docs + [self.doc]
+
     def _save_customs(self):
-        self.settings.setValue("library/custom", json.dumps(self.doc.d["custom"]))
+        gone = self._deleted_customs()
+        self.settings.setValue("library/custom",
+                               json.dumps([c for c in self.doc.d["custom"] if c.get("key") not in gone]))
 
     def _load(self, path, quiet=False):
         try:
@@ -1122,14 +1149,53 @@ class MainWindow(QMainWindow):
         self.library.rebuild()
         self.say("Added %s to My holders. Drag it into the box." % c["name"])
 
-    def _custom_removed(self, i):
+    def _custom_removed(self, i, ask=True):
+        """Delete a saved holder from My holders for good: from the settings, from every open layout, and from
+        layouts saved earlier when they're opened again. Holders already in a box keep their shape."""
         cs = self.doc.d["custom"]
-        if 0 <= i < len(cs):
-            name = cs[i].get("name")
-            self.mutate(lambda: cs.pop(i))
-            self._save_customs()
-            self.library.rebuild()
-            self.say("Removed %s from My holders. Holders already in the box stay." % name)
+        if not 0 <= i < len(cs):
+            return
+        c = cs[i]
+        name = c.get("name") or "this holder"
+        if ask and QMessageBox.question(
+                self, "Delete holder",
+                "Delete %s from My holders?\n\nHolders already in a box stay. This can't be undone." % name,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        key = c.get("key")
+        gone = self._deleted_customs()
+        if key:
+            gone.add(key)
+            self.settings.setValue("library/custom_deleted", json.dumps(sorted(gone)))
+        for doc in self._insert_docs():
+            doc.d["custom"] = [x for x in doc.d["custom"] if x is not c and (not key or x.get("key") != key)]
+        self._save_customs()
+        self.dirty = True
+        self.library.rebuild()
+        self.say("Deleted %s from My holders. Holders already in the box stay." % name)
+
+    def delete_shaped_tool(self, shape, ask=True):
+        """Delete a saved tool (a .bintool in My tools) from the tool box's shaped-pocket list."""
+        from ..bins.ui import tool_library as TL
+        name = shape.get("name") or "this tool"
+        if ask and QMessageBox.question(
+                self, "Delete tool",
+                "Delete %s from My tools?\n\nIt's removed from tool boxes and drawers of bins. Holders and trays "
+                "already using it keep their pockets. This can't be undone." % name,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            TL.delete(shape["id"])
+        except OSError as e:
+            return self.say("Couldn't delete %s: %s" % (name, e), True)
+        self.library.rebuild()
+        for b in getattr(self, "boxes", []):
+            if b.get("kind") == "bins":
+                try:
+                    b["win"].library.rebuild()
+                except Exception:
+                    traceback.print_exc()
+        self.say("Deleted %s from My tools." % name)
 
     def _duplicate(self, h):
         doc = self.doc
@@ -1368,6 +1434,8 @@ class MainWindow(QMainWindow):
                 dst.append((self.doc.snapshot(), self.sel))
                 d, s = src.pop()
                 self.doc.d, self.sel = d, s
+                self._drop_deleted_customs()
+                self.library.rebuild()
                 self.dirty = True
                 self.units.set(d["units"])
                 self.plate.foot_sel = None
@@ -1396,8 +1464,9 @@ class MainWindow(QMainWindow):
         elif name == "savepreset":
             if h is None:
                 return self.say("Select a holder first.", True)
-            e = {"key": "c%d" % (max([0] + [int(c["key"][1:]) for c in doc.d["custom"]
-                                            if c["key"][1:].isdigit()]) + 1),
+            # a key that's never reused, so deleting a holder can't hide a later one
+            e = {"key": "c%d" % max([int(time.time() * 1000)] + [int(c["key"][1:]) + 1 for c in doc.d["custom"]
+                                                                  if c["key"][1:].isdigit()]),
                  "cat": h["cat"] if h["cat"] != "filler" else "custom", "name": h["name"], "desc": "",
                  "geo": h["geo"], "p": copy.deepcopy(h["p"]), "h": h["h"], "up": h["up"],
                  "through": h.get("through", False), "custom": True}

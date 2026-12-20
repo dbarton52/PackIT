@@ -1114,7 +1114,11 @@ class MainWindow(QMainWindow):
         if h is None or h["geo"] != "shaped":
             return
         fl = self._shaped_floor()
-        tdoc, b = shaped.pseudo(h["p"], self.doc.d["units"])
+        d = self.doc
+        # the plate rounds the holder up to whole cells (Doc.dims): open the editor at that size, so the walls
+        # it shows are the walls that get printed
+        rounds = (d.grid_on() and d.plate["roundGrid"]) or (d.gf_on() and not h["p"].get("fit"))
+        tdoc, b = shaped.pseudo(h["p"], d.d["units"], cell=d.pitch() if rounds else None)
         b["label"] = h["name"]
 
         made = []

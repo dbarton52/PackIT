@@ -31,14 +31,20 @@ def tray_settings(p):
     return s
 
 
-def pseudo(p, units="mm"):
-    """(bins Doc, bin) that stand for the holder, for the tool tray rules and the tray editor."""
+def pseudo(p, units="mm", cell=None):
+    """(bins Doc, bin) that stand for the holder, for the tool tray rules and the tray editor.
+    cell: the plate's cell pitch (mm) when the plate rounds holders up to whole cells (a Gridfinity or
+    peg-grid plate). The bin then opens at that rounded size, the size the holder is printed, with the
+    pockets centred in it as on the plate, and resizing it keeps to whole cells."""
     d = BM.Doc()
     d.d["units"] = units
     d.d["tools"] = copy.deepcopy(p.get("shapes") or {})
     b = BM.new_bin(1, 0, 0, float(p["w"]), float(p["d"]), kind="fixed", handle="none")
     b["tools"] = copy.deepcopy(p.get("tools") or [])
     b["tray"] = tray_settings(p)
+    if cell:
+        b["cell"] = float(cell)
+        TT.resize(b, *TT.round_size(b, b["w"], b["d"]))
     d.level(0)["bins"].append(b)
     return d, b
 

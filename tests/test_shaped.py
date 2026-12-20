@@ -122,3 +122,72 @@ def test_one_tool_library_brings_binmaker_tools_once(monkeypatch, tmp_path):
     assert any(b.text().strip() == "Add a tool…" for b in w.library.findChildren(QPushButton))
     w.dirty = False
     w.close()
+
+
+def test_editor_shows_the_holder_at_its_gridfinity_size(monkeypatch):
+    """On a Gridfinity plate a holder rounds up to whole cells. The pocket editor used to show it at the tools'
+    own size, so the walls looked thinner than what printed; now it opens at the printed size, keeps whole
+    cells, and the plate adds nothing more around it."""
+    from packit import model as M, shaped
+    from packit.bins import tooltray as TT
+    from packit.bins.ui import tray_editor
+    from packit.ui.main_window import MainWindow
+    w = MainWindow(None)
+    w.doc = M.sample_doc()
+    w.doc.plate["mount"] = "gridfinity"
+    w._after_load(False)
+    del w.doc.holders()[:]
+    w.auto_place(shaped.lib_entry(_shapes()[0]))
+    h = w.doc.holders()[-1]
+    dm = w.doc.dims(h)
+    assert dm["uw"] > h["p"]["w"] + 1          # the plate rounds this holder up
+    seen = {}
+
+    def fake_exec(ed):
+        b = ed.b
+        seen["open"] = (b["w"], b["d"])
+        assert TT.cell_pitch(b) == M.GF
+        ed._add(_shapes()[1])
+        ed._fit()
+        for v in (b["w"], b["d"]):
+            assert abs((v + M.GF_GAP) / M.GF - round((v + M.GF_GAP) / M.GF)) < 1e-6
+        assert "cells of the plate" in " ".join(lab.text() for lab in ed.side_scroll.widget().findChildren(
+            tray_editor.QLabel))
+        ed._apply()
+        return True
+    monkeypatch.setattr(tray_editor.TrayEditor, "exec", fake_exec)
+    w.edit_shaped(h["id"])
+    assert seen["open"] == (dm["uw"], dm["ud"])
+    h = w.doc.find(h["id"])
+    dm = w.doc.dims(h)
+    assert (dm["uw"], dm["ud"]) == (h["p"]["w"], h["p"]["d"]) and dm["ox"] == dm["oy"] == 0
+    w.dirty = False
+    w.close()
+
+
+def test_holder_on_a_plain_plate_keeps_its_own_size():
+    from packit import shaped
+    from packit.bins import tooltray as TT
+    p = shaped.new_params([_shapes()[0]])
+    d, b = shaped.pseudo(p)
+    assert TT.cell_pitch(b) is None and (b["w"], b["d"]) == (p["w"], p["d"])
+
+
+def test_cells_size_without_the_extra_margin_and_say_how_close():
+    """A holder that rounds to cells isn't pushed a cell larger by the 3 mm fitting margin, and the checks
+    say how much room it would take to drop a cell."""
+    from packit import shaped
+    from packit.bins import model as BM, tooltray as TT
+    p = shaped.new_params([_shapes()[0]])
+    d, b = shaped.pseudo(p, cell=BM.GF)
+    need = TT.needed_size(d, b, 0.0)
+    TT.size_to_tools(d, b)
+    assert b["w"] == TT.cells_for(need[0], BM.GF) * BM.GF - BM.GFGAP
+    # tools that need 130 mm across take 4 cells (167.5 mm) but are only 4.5 mm too wide for 3 (125.5 mm)
+    b["w"], b["d"] = 167.5, 83.5
+    real = TT.needed_size
+    TT.needed_size = lambda *a, **k: (130.0, 80.0, 0.0, 0.0)
+    try:
+        assert [(a, n, round(o, 2)) for a, n, o in TT.cell_squeeze(d, b)] == [("w", 4, 4.5)]
+    finally:
+        TT.needed_size = real

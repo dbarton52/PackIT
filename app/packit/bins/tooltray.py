@@ -8,7 +8,7 @@ A tray is any Gridfinity or flat bin whose "tools" list is not empty:
                  "lower": mm or None (sit the tool's pocket this much lower than usual),
                  "lowerW": mm or None (how far the top is cut down round a lowered tool; None = LOWER_W),
                  cord settings (CORD_DEFAULTS keys; None = the tool's own default)}]
-  b["tray"]  = tray settings (TRAY_DEFAULTS)
+  b["tray"]  = tray settings (TRAY_DEFAULTS), with "cuts": shapes you drew on the top (see SHAPE CUTS below)
 
 A corded tool can have its own cord well (a round, deep pocket with a finger scoop, joined to the
 tool's pocket by a channel where the cord leaves the tool), share one cord bay along an edge of
@@ -427,10 +427,8 @@ def wrap_size(doc, b, t, c=None, o=None):
 
 
 def lowered(t, c=None):
-    """How much lower than usual a tool is set by hand ("lower"), in mm: 0 when its cord wraps round it
-    (that sets the drop instead)."""
-    if c is not None and c["cord"] == "wrap":
-        return 0.0
+    """How much lower than usual a tool is set by hand ("lower"), in mm. For a tool whose cord wraps round it
+    this is on top of the wrap space's own depth: the tool and its wrap space go down together."""
     try:
         return max(0.0, min(150.0, float(t.get("lower") or 0.0)))
     except (TypeError, ValueError):
@@ -448,8 +446,8 @@ def tool_drop(doc, b, t, c=None, o=None):
     you lowered it, else 0."""
     c = c or cord(doc, t)
     if c["cord"] != "wrap":
-        return lowered(t, c)
-    return wrap_size(doc, b, t, c, o)[1]
+        return lowered(t, c) + area_drop(b, t)
+    return wrap_size(doc, b, t, c, o)[1] + lowered(t, c) + area_drop(b, t)
 
 
 def step_parts(doc, b, t, o=None, c=None):
@@ -462,7 +460,7 @@ def step_parts(doc, b, t, o=None, c=None):
     if drop <= 0 or W <= 0:
         return []
     sh, clr = o[0], o[1]
-    return [{"kind": "step", "cs": placed(outline_cs(sh, clr + W), t), "depth": drop}]
+    return [{"kind": "step", "cs": placed(outline_cs(sh, clr + W), t), "depth": drop + area_drop(b, t)}]
 
 
 def pocket_depth(doc, b, t, o=None):
@@ -498,7 +496,7 @@ def cord_parts(doc, b, t, bay_leg=True):
     pocket_d = sink + clr
     chw = channel_width(c)
     # a lowered tool's cord leaves it lower down too
-    ch_depth = min(pocket_d, max(c["cordDia"] + 3.0, 6.0)) + lowered(t, c)
+    ch_depth = min(pocket_d, max(c["cordDia"] + 3.0, 6.0)) + lowered(t, c) + area_drop(b, t)
     if c["cord"] == "well":
         D, depth = well_size(doc, b, t, c, o)
         start, bend, cen, scoop, leg = _cord_layout(sh, clr, c, D)
@@ -515,10 +513,11 @@ def cord_parts(doc, b, t, bay_leg=True):
         # a wider, shallower space round the pocket, and a notch down from its floor where the cord leaves
         W, h = wrap_size(doc, b, t, c, o)
         band = outline_cs(sh, clr + W)
-        parts.append({"kind": "wrap", "cs": placed(band, t), "depth": h})
+        low = lowered(t, c) + area_drop(b, t)
+        parts.append({"kind": "wrap", "cs": placed(band, t), "depth": h + low})
         start, bend, _, _, _ = _cord_layout(sh, clr, c, 0.0)
         parts.append({"kind": "channel", "cs": placed(_stadium([start, bend], chw / 2), t),
-                      "depth": h + ch_depth})
+                      "depth": h + ch_depth})     # ch_depth already includes the lowering
         return parts
     # shared bay: a channel out of the cord exit, then straight to the bay
     br = bay_rect(doc, b)
@@ -652,6 +651,7 @@ def numbers(doc, b):
     bs = bay_size(doc, b)
     if bs:
         deep = max(deep, bs[1])
+    deep = max(deep, cuts_depth(b))
     insert = ft + deep + UNDER
     prot = max([tool_up(doc, b, t) for t in placed_tools] or [0.0])
     gf = b["kind"] == "gf"
@@ -686,6 +686,128 @@ def numbers(doc, b):
 
 def height(doc, b):
     return numbers(doc, b)["H"]
+
+
+# ------------------------------------------------------------------ shape cuts
+# Shapes drawn on the top of a tray or holder, kept in b["tray"]["cuts"], in bin coordinates (mm from the
+# front-left corner, y to the back):
+#   {"kind": "area", "shape": "rect" | "poly", "x", "y", "w", "h" (rect: centre and size) | "pts" (poly),
+#    "depth"}: the top inside it is cut down by depth, and a tool whose middle is inside sinks with it.
+#   {"kind": "hole", "shape": "circle" | "rect", "x", "y", "d" (circle) | "w", "h" (rect), "depth"}: a hole cut
+#    depth down from the surface it sits on (the top, or the floor of an area round it), for spare bits or tips.
+CUT_KINDS = [("area", "Cut-down area"), ("hole", "Hole")]
+AREA_DEPTH = 10.0       # a new area's depth
+HOLE_D, HOLE_DEPTH = 6.0, 20.0     # a new hole: diameter and depth
+HOLE_GAP = 4.0          # a new hole's gap to the one it was copied from
+
+
+def cuts(b):
+    """The shapes drawn on the top: a list (the tray's own, so changes stick)."""
+    tr = b.setdefault("tray", dict(TRAY_DEFAULTS))
+    return tr.setdefault("cuts", [])
+
+
+def shape_cs(c):
+    """A drawn shape's outline in bin coordinates."""
+    m3d = _cs()
+    sh = c.get("shape")
+    if sh == "circle":
+        return m3d.CrossSection.circle(max(0.5, float(c.get("d") or HOLE_D)) / 2, 64).translate(
+            (float(c["x"]), float(c["y"])))
+    if sh == "poly":
+        pts = [(float(x), float(y)) for x, y in c.get("pts") or []]
+        if len(pts) < 3:
+            return m3d.CrossSection()
+        return m3d.CrossSection([pts], m3d.FillRule.NonZero)
+    w, h = max(0.5, float(c.get("w") or 10.0)), max(0.5, float(c.get("h") or 10.0))
+    r = 0.0 if c.get("kind") == "hole" else min(3.0, w / 2 - 0.01, h / 2 - 0.01)
+    x0, y0 = float(c["x"]) - w / 2, float(c["y"]) - h / 2
+    return m3d.CrossSection([T._rrect(x0, y0, x0 + w, y0 + h, r)]) if r > 0 else \
+        m3d.CrossSection.square((w, h)).translate((x0, y0))
+
+
+def shape_centre(c):
+    if c.get("shape") == "poly":
+        pts = c.get("pts") or [(0.0, 0.0)]
+        return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+    return float(c["x"]), float(c["y"])
+
+
+def move_shape(c, dx, dy):
+    if c.get("shape") == "poly":
+        c["pts"] = [[round(x + dx, 2), round(y + dy, 2)] for x, y in c["pts"]]
+    else:
+        c["x"], c["y"] = round(float(c["x"]) + dx, 2), round(float(c["y"]) + dy, 2)
+
+
+def _cs_has(cs, x, y):
+    m3d = _cs()
+    return (cs ^ m3d.CrossSection.square((0.2, 0.2), True).translate((x, y))).area() > 0
+
+
+def area_depth_at(b, x, y):
+    """How far the top is cut down at a point by the areas drawn on it (the deepest one), in mm."""
+    best = 0.0
+    for c in (b.get("tray") or {}).get("cuts") or []:
+        if c.get("kind") == "area" and _cs_has(shape_cs(c), x, y):
+            best = max(best, float(c.get("depth") or 0.0))
+    return best
+
+
+def area_drop(b, t):
+    """How much a tool sinks because its middle is inside a cut-down area."""
+    if not (b.get("tray") or {}).get("cuts"):
+        return 0.0
+    return area_depth_at(b, float(t["x"]), float(t["y"]))
+
+
+def shape_parts(b):
+    """Each drawn shape as {"kind", "cs", "top": mm below the insert's top where it starts, "depth": mm below the
+    insert's top where its floor is}."""
+    out = []
+    for c in (b.get("tray") or {}).get("cuts") or []:
+        cs = shape_cs(c)
+        if cs.is_empty():
+            continue
+        d = max(0.0, float(c.get("depth") or 0.0))
+        if c.get("kind") == "hole":
+            top = area_depth_at(b, *shape_centre(c))
+            out.append({"kind": "hole", "cs": cs, "top": top, "depth": top + d})
+        else:
+            out.append({"kind": "area", "cs": cs, "top": 0.0, "depth": d})
+    return out
+
+
+def cuts_depth(b):
+    return max([q["depth"] for q in shape_parts(b)] or [0.0])
+
+
+def area_round_tool(doc, b, t, margin=12.0, depth=AREA_DEPTH):
+    """A cut-down area that follows a tool's outline, margin mm out from its pocket."""
+    o = tool_opts(doc, b, t)
+    if o is None:
+        return None
+    cs = placed(outline_cs(o[0], o[1] + margin), t).simplify(0.3)
+    polys = sorted(cs.to_polygons(), key=lambda q: -abs(_cs().CrossSection([q]).area()))
+    if not polys:
+        return None
+    return {"kind": "area", "shape": "poly", "pts": [[round(float(x), 2), round(float(y), 2)] for x, y in polys[0]],
+            "depth": depth}
+
+
+def copy_hole(b, c, n=1, along="x"):
+    """n more holes like c in a row beside it (along x or y), each its size plus HOLE_GAP on from the last."""
+    step = (float(c.get("d") or HOLE_D) if c.get("shape") == "circle" else
+            float(c.get("w" if along == "x" else "h") or 10.0)) + HOLE_GAP
+    out = []
+    last = c
+    for _ in range(max(1, int(n))):
+        nc = copy.deepcopy(last)
+        move_shape(nc, step if along == "x" else 0.0, step if along == "y" else 0.0)
+        cuts(b).append(nc)
+        out.append(nc)
+        last = nc
+    return out
 
 
 # ------------------------------------------------------------------ checks
@@ -759,6 +881,15 @@ def problems(doc, b):
             if part["kind"] == "leg" and (part["cs"] ^ fps[i].offset(-1.0, m3d.JoinType.Round)).area() > 2.0:
                 out.append(("The cord channel for %s crosses its own pocket on the way to the cord bay. Turn the "
                             "tool, or say the cord leaves from the other end." % _name(doc, t), i))
+    for q in shape_parts(b):
+        if q["kind"] != "hole":
+            continue
+        if (q["cs"] - walls_in).area() > 0.5:
+            out.append(("A hole runs into the bin wall.", None))
+        for j in range(len(tools)):
+            if grown[j] is not None and (q["cs"] ^ grown[j]).area() > 0.5:
+                out.append(("A hole runs into %s." % _name(doc, tools[j]), j))
+                break
     n = numbers(doc, b)
     out += [(x, None) for x in n["notes"]]
     return out

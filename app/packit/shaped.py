@@ -71,6 +71,7 @@ def depth(p):
     bs = TT.bay_size(d, b)
     if bs:
         deep.append(bs[1])
+    deep.append(TT.cuts_depth(b))
     return max(deep or [5.0]) + UNDER
 
 
@@ -141,6 +142,11 @@ def _outlines(p, with_grab):
     if br:
         x0, y0, x1, y1 = br
         out.append(("grab", [(x0, D - y0), (x1, D - y0), (x1, D - y1), (x0, D - y1)]))
+    if with_grab:
+        # the areas and holes drawn on the top
+        for q in TT.shape_parts(b):
+            for poly in q["cs"].to_polygons():
+                out.append(("grab" if q["kind"] == "area" else "pocket", [(float(x), D - float(y)) for x, y in poly]))
     return out
 
 

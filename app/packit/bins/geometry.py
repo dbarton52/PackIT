@@ -446,6 +446,8 @@ def cord_cuts(doc, b, n):
                 cuts.append(_bowl(R, n["insert"] - z0, top - n["insert"]).translate((x, y, z0)))
             else:
                 cuts.append(m3d.Manifold.extrude(part["cs"], top - z0).translate((0, 0, z0)))
+    for q in TT.shape_parts(b):
+        cuts.append(m3d.Manifold.extrude(q["cs"], top - z_of(q["depth"])).translate((0, 0, z_of(q["depth"]))))
     br = TT.bay_rect(doc, b)
     if br:
         depth = TT.bay_size(doc, b)[1]

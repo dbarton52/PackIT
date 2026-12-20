@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.9.0
+
+- **Cut down an area of the top.** In the tool tray editor, and in **Arrange tools and pockets…** for a shaped holder in a tool box, **Cut down an area** lets you choose which part of the top to cut down:
+  - **Round the selected tool**: an area that follows the tool's outline, 12 mm out from its pocket;
+  - **Draw a rectangle**: drag one out on the bin;
+  - **Draw an outline**: click round the area, then double-click or press Enter to finish (Backspace takes the last point away, Esc cancels).
+  Click an area to select it, then type how far to cut it down under **Cut down by** (10 mm to start). Any tool whose middle is inside the area sits lower by the same amount, so a shallow tool such as a soldering iron no longer sits on a block of plastic. Drag an area to move it, or press Delete to remove it. The holder gets deeper if an area needs it, and an area that reaches the outer wall just stops there.
+- **Holes for spare tips, bits and small parts.** **Add a hole** and click where it goes. Select a hole to set its **Diameter** (or switch it to a rectangle) and **How deep** it goes. A hole inside a cut-down area starts from that area's floor. **Add 3 more →** (or **↑**) copies it into a row, 4 mm apart. The checks flag a hole that runs into a tool or the outer wall. The holes and areas show on the tool box plan too.
+
+## 2.8.1
+
+- **Fixed: Lower it by was greyed out for a tool whose cord wraps round it.** It now works for those tools too, on top of the wrap: the tool and the space its cord winds into both go down by that much, and the top is cut down round it as for any lowered tool. **Pocket lowered by** under Cord still sets how deep the wrap space is.
+
 ## 2.8.0
 
 - **Choose where a big holder is cut.** A holder bigger than your print bed is still cut into pieces that clip together, and PackIT still picks cuts that miss the pockets, which can leave pieces of very different sizes. Now you can move them: select the holder and press **Choose where it's cut…** (under the note that says how many pieces it prints in). The window shows the holder from above with its pockets and every piece with its size:
@@ -7,7 +20,7 @@
   - **Pieces the same size** splits it into equal pieces, as few as fit your printer;
   - **Work the cuts out for me** goes back to PackIT's own cuts.
   A piece too big for your printer shows red and the cuts can't be used until it fits. A cut that goes through a pocket is dashed: it still works, the seam just runs across the pocket. Your cuts are kept with the holder; turning or resizing it goes back to PackIT's own cuts.
-- **Set a tool lower, with the top cut down round it.** In a holder with a deep tool and a shallow one (a soldering station's power supply beside the iron, say), the holder is as tall as the deep tool needs, so the shallow tool sits on a big block of plastic. Select the shallow tool in **Arrange tools and pockets…** (or in a tool tray) and type **Lower it by**: its pocket sits that much lower, and the top is cut down round it to the same depth, 12 mm all round unless you type another **Cut down round it** (0 gives just a deeper pocket). The outer walls stay the same height, so it uses less plastic and prints faster. The checks flag a cut-down area that runs into another tool; one that reaches the outer wall just stops there. A tool whose cord wraps round it already sits lower, so it keeps that setting.
+- **Set a tool lower, with the top cut down round it.** In a holder with a deep tool and a shallow one (a soldering station's power supply beside the iron, say), the holder is as tall as the deep tool needs, so the shallow tool sits on a big block of plastic. Select the shallow tool in **Arrange tools and pockets…** (or in a tool tray) and type **Lower it by**: its pocket sits that much lower, and the top is cut down round it to the same depth, 12 mm all round unless you type another **Cut down round it** (0 gives just a deeper pocket). The outer walls stay the same height, so it uses less plastic and prints faster. The checks flag a cut-down area that runs into another tool; one that reaches the outer wall just stops there.
 
 ## 2.7.1
 

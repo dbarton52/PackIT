@@ -45,6 +45,10 @@ class TrayCanvas(QWidget):
         super().__init__()
         self.ed = ed
         self.sel = None
+        self.csel = None          # selected drawn shape (area or hole), index in TT.cuts
+        self.mode = None          # None, "rect", "poly" or "hole": what a click on the bin draws
+        self._draft = []          # points of an area being drawn
+        self._hover_pt = None
         self._drag = None
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(520, 380)
@@ -107,6 +111,19 @@ class TrayCanvas(QWidget):
             p.drawRoundedRect(r, rr, rr)
             p.setPen(QColor("#2f4a78"))
             p.drawText(r, Qt.AlignCenter, "Cord bay")
+        parts = TT.shape_parts(b) if (b.get("tray") or {}).get("cuts") else []
+        f = p.font()
+        for k, q in enumerate(parts):
+            if q["kind"] != "area":
+                continue
+            hot = k == self.csel
+            p.setPen(QPen(QColor(C["select"]) if hot else QColor("#6d7f95"), 2 if hot else 1.2, Qt.DashLine))
+            p.setBrush(QColor(109, 127, 149, 70))
+            path = _ring_path(q["cs"], self.to)
+            p.drawPath(path)
+            p.setPen(QColor("#3c4c60"))
+            p.drawText(path.boundingRect().adjusted(4, 2, -4, -2), Qt.AlignRight | Qt.AlignTop,
+                       "−%s" % M.with_unit(doc.d, q["depth"]))
         bad = {i for _, i in ed.problems if i is not None}
         for i, t in enumerate(b.get("tools") or []):
             try:
@@ -137,10 +154,34 @@ class TrayCanvas(QWidget):
                 p.setPen(QPen(QColor("#ffffff"), 1.5))
                 p.setBrush(QColor("#d9822b"))
                 p.drawEllipse(self.to(*TT._place_pt(t, ex, ey)), 4.5, 4.5)
+        for k, q in enumerate(parts):
+            if q["kind"] != "hole":
+                continue
+            hot = k == self.csel
+            p.setPen(QPen(QColor(C["select"]) if hot else QColor("#3d5246"), 2 if hot else 1.2))
+            p.setBrush(QColor(60, 72, 66, 200))
+            p.drawPath(_ring_path(q["cs"], self.to))
+        # an area being drawn
+        if self.mode in ("rect", "poly") and self._draft:
+            pts = list(self._draft) + ([self._hover_pt] if self._hover_pt else [])
+            p.setPen(QPen(QColor(C["select"]), 2, Qt.DashLine))
+            p.setBrush(QColor(242, 165, 22, 40))
+            if self.mode == "rect" and len(pts) >= 2:
+                (x0, y0), (x1, y1) = pts[0], pts[-1]
+                p.drawRect(QRectF(self.to(min(x0, x1), max(y0, y1)), self.to(max(x0, x1), min(y0, y1))))
+            elif self.mode == "poly":
+                from PySide6.QtGui import QPolygonF
+                p.drawPolygon(QPolygonF([self.to(x, y) for x, y in pts]))
+                p.setBrush(QColor(C["select"]))
+                for x, y in self._draft:
+                    p.drawEllipse(self.to(x, y), 3, 3)
         p.setPen(QColor(C["matInk"]))
         p.drawText(QRectF(8, 4, self.width() - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, "Back of the bin")
-        p.drawText(QRectF(8, self.height() - 22, self.width() - 16, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   "Front · drag tools to move · R turns · M mirrors · Delete removes · arrows nudge")
+        hint = {"rect": "Drag a rectangle for the area · Esc cancels",
+                "poly": "Click round the area, double-click (or Enter) to finish · Esc cancels",
+                "hole": "Click where the hole goes · Esc cancels"}.get(
+            self.mode, "Front · drag tools to move · R turns · M mirrors · Delete removes · arrows nudge")
+        p.drawText(QRectF(8, self.height() - 22, self.width() - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, hint)
         if not b.get("tools"):
             p.setPen(QColor(C["ink2"]))
             p.drawText(inner, Qt.AlignCenter | Qt.TextWordWrap,
@@ -159,12 +200,89 @@ class TrayCanvas(QWidget):
                 return i
         return None
 
+    def _hit_cut(self, pos):
+        """The drawn shape under the pointer (holes first), or None."""
+        x, y = self.back(pos.x(), pos.y())
+        parts = TT.shape_parts(self.ed.b) if (self.ed.b.get("tray") or {}).get("cuts") else []
+        for kind in ("hole", "area"):
+            for k in range(len(parts) - 1, -1, -1):
+                if parts[k]["kind"] == kind and TT._cs_has(parts[k]["cs"], x, y):
+                    return k
+        return None
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self._draft = []
+        self._hover_pt = None
+        self.setCursor(Qt.CrossCursor if mode else Qt.ArrowCursor)
+        self.setFocus()
+        self.update()
+
+    def select_cut(self, k):
+        self.sel = None
+        self.csel = k
+        self.selected.emit(None)
+        self.update()
+
+    def _finish_area(self):
+        pts = self._draft
+        c = None
+        if self.mode == "rect" and len(pts) >= 2:
+            (x0, y0), (x1, y1) = pts[0], pts[-1]
+            if abs(x1 - x0) >= 3 and abs(y1 - y0) >= 3:
+                c = {"kind": "area", "shape": "rect", "x": round((x0 + x1) / 2, 1), "y": round((y0 + y1) / 2, 1),
+                     "w": round(abs(x1 - x0), 1), "h": round(abs(y1 - y0), 1), "depth": TT.AREA_DEPTH}
+        elif self.mode == "poly" and len(pts) >= 3:
+            c = {"kind": "area", "shape": "poly", "pts": [[round(x, 1), round(y, 1)] for x, y in pts],
+                 "depth": TT.AREA_DEPTH}
+        self.set_mode(None)
+        if c is not None:
+            TT.cuts(self.ed.b).append(c)
+            self.csel = len(TT.cuts(self.ed.b)) - 1
+            self.sel = None
+            self.changed.emit()
+
+    def _snap(self, x, y, e):
+        if e.modifiers() & Qt.AltModifier:
+            return x, y
+        return round(x * 2) / 2, round(y * 2) / 2
+
+    def mouseDoubleClickEvent(self, e):
+        if self.mode == "poly":
+            self._finish_area()
+            return
+        super().mouseDoubleClickEvent(e)
+
     def mousePressEvent(self, e):
         self.setFocus()
         if e.button() != Qt.LeftButton:
+            if e.button() == Qt.RightButton and self.mode:
+                self.set_mode(None)
+            return
+        x, y = self._snap(*self.back(e.position().x(), e.position().y()), e)
+        if self.mode == "hole":
+            TT.cuts(self.ed.b).append({"kind": "hole", "shape": "circle", "x": x, "y": y, "d": TT.HOLE_D,
+                                       "depth": TT.HOLE_DEPTH})
+            self.set_mode(None)
+            self.csel = len(TT.cuts(self.ed.b)) - 1
+            self.sel = None
+            self.changed.emit()
+            return
+        if self.mode == "rect":
+            self._draft = [(x, y)]
+            return
+        if self.mode == "poly":
+            self._draft.append((x, y))
+            self.update()
             return
         i = self._hit(e.position())
         self.sel = i
+        self.csel = None
+        if i is None:
+            k = self._hit_cut(e.position())
+            self.csel = k
+            if k is not None:
+                self._drag = ("cut", k, (x, y), False)
         self.selected.emit(i)
         if i is not None:
             t = self.ed.b["tools"][i]
@@ -173,7 +291,18 @@ class TrayCanvas(QWidget):
         self.update()
 
     def mouseMoveEvent(self, e):
+        if self.mode in ("rect", "poly"):
+            self._hover_pt = self._snap(*self.back(e.position().x(), e.position().y()), e)
+            self.update()
+            return
         if not self._drag:
+            return
+        if self._drag[0] == "cut":
+            _, k, (lx, ly), _ = self._drag
+            x, y = self._snap(*self.back(e.position().x(), e.position().y()), e)
+            TT.move_shape(TT.cuts(self.ed.b)[k], x - lx, y - ly)
+            self._drag = ("cut", k, (x, y), True)
+            self.update()
             return
         i, dx, dy, orig, _ = self._drag
         t = self.ed.b["tools"][i]
@@ -197,16 +326,42 @@ class TrayCanvas(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e):
-        if self._drag and self._drag[4]:
+        if self.mode == "rect" and self._draft:
+            self._draft.append(self._snap(*self.back(e.position().x(), e.position().y()), e))
+            self._finish_area()
+            return
+        if self._drag and self._drag[-1] is True:
             self.changed.emit()
         self._drag = None
 
     def keyPressEvent(self, e):
+        k = e.key()
+        if self.mode:
+            if k == Qt.Key_Escape:
+                self.set_mode(None)
+            elif k in (Qt.Key_Return, Qt.Key_Enter) and self.mode == "poly":
+                self._finish_area()
+            elif k == Qt.Key_Backspace and self._draft:
+                self._draft.pop()
+                self.update()
+            return
+        cl = TT.cuts(self.ed.b) if (self.ed.b.get("tray") or {}).get("cuts") else []
+        if self.csel is not None and self.csel < len(cl):
+            step = 5.0 if e.modifiers() & Qt.ShiftModifier else 0.5
+            moves = {Qt.Key_Left: (-step, 0), Qt.Key_Right: (step, 0), Qt.Key_Up: (0, step), Qt.Key_Down: (0, -step)}
+            if k in (Qt.Key_Delete, Qt.Key_Backspace):
+                cl.pop(self.csel)
+                self.csel = None
+            elif k in moves:
+                TT.move_shape(cl[self.csel], *moves[k])
+            else:
+                return super().keyPressEvent(e)
+            self.changed.emit()
+            return
         tools = self.ed.b.get("tools") or []
         if self.sel is None or self.sel >= len(tools):
             return super().keyPressEvent(e)
         t = tools[self.sel]
-        k = e.key()
         step = 5.0 if e.modifiers() & Qt.ShiftModifier else 0.5
         if k == Qt.Key_R:
             t["rot"] = (float(t.get("rot") or 0) + (-90 if e.modifiers() & Qt.ShiftModifier else 90)) % 360
@@ -291,8 +446,28 @@ class TrayEditor(QDialog):
         svg = QPushButton("Export SVG…")
         svg.setToolTip("The pocket outlines, for Fusion 360 or a laser cutter")
         svg.clicked.connect(self._svg)
+        area = QPushButton("Cut down an area")
+        area.setToolTip("Draw an area of the top to cut down, so a tool in it sits lower and there's less plastic "
+                        "to print")
+        am = QMenu(area)
+        for txt, fn, tip in (
+                ("Round the selected tool", self._area_round_tool,
+                 "An area that follows the selected tool's outline, 12 mm out from its pocket"),
+                ("Draw a rectangle", lambda: self.canvas.set_mode("rect"), "Drag out a rectangle on the bin"),
+                ("Draw an outline (click points)", lambda: self.canvas.set_mode("poly"),
+                 "Click round the area on the bin, then double-click or press Enter to finish")):
+            act = am.addAction(txt, fn)
+            act.setToolTip(tip)
+        am.setToolTipsVisible(True)
+        area.setMenu(am)
+        hole = QPushButton("Add a hole")
+        hole.setToolTip("Click on the bin to cut a round hole, for spare tips, bits or small parts. Change its size "
+                        "and depth on the right, and copy it into a row.")
+        hole.clicked.connect(lambda: self.canvas.set_mode("hole"))
         bar.addWidget(ar)
         bar.addWidget(fit)
+        bar.addWidget(area)
+        bar.addWidget(hole)
         bar.addWidget(svg)
         bar.addStretch(1)
         cancel = QPushButton("Cancel")
@@ -687,20 +862,104 @@ class TrayEditor(QDialog):
             self._prob_lbl.setText(msg)
             self._prob_lbl.setStyleSheet("color:%s" % C["ink2"])
 
+    def _area_round_tool(self):
+        tools = self.b.get("tools") or []
+        i = self.canvas.sel
+        if i is None or i >= len(tools):
+            QMessageBox.information(self, "Cut down an area", "Click a tool first, then choose Round the selected "
+                                    "tool. The area follows the tool's outline, %s out from its pocket." %
+                                    M.with_unit(self.wdoc.d, 12.0))
+            return
+        c = TT.area_round_tool(self.wdoc, self.b, tools[i])
+        if c is None:
+            return
+        TT.cuts(self.b).append(c)
+        self.canvas.select_cut(len(TT.cuts(self.b)) - 1)
+        self._changed()
+
+    def _cut_rows(self, lay, doc, d, b, edit):
+        """Settings for the selected area or hole."""
+        cl = TT.cuts(b)
+        k = self.canvas.csel
+        c = cl[k]
+        hole = c.get("kind") == "hole"
+        sec = Section("Hole" if hole else "Cut-down area", key="tray-cut")
+        if hole:
+            sec.note("A hole cut down from the surface it sits on, for a spare tip, bit or small part.")
+            shp = QComboBox()
+            for key, lab in (("circle", "Round"), ("rect", "Rectangle")):
+                shp.addItem(lab, key)
+            shp.setCurrentIndex(0 if c.get("shape") == "circle" else 1)
+            shp.setToolTip("A round hole, or a rectangular one")
+
+            def set_shape(_=0):
+                v = shp.currentData()
+                if v == "rect" and c.get("shape") != "rect":
+                    c.update(shape="rect", w=c.get("d") or TT.HOLE_D, h=c.get("d") or TT.HOLE_D)
+                elif v == "circle" and c.get("shape") != "circle":
+                    c.update(shape="circle", d=min(c.get("w") or TT.HOLE_D, c.get("h") or TT.HOLE_D))
+                self._changed()
+            shp.currentIndexChanged.connect(set_shape)
+            sec.add("Shape", shp)
+        else:
+            sec.note("The top inside this area is cut down, and a tool whose middle is in it sits lower by the same "
+                     "amount. Drag it to move it.")
+        if c.get("shape") == "circle":
+            dia = LenEdit(doc, c.get("d") or TT.HOLE_D)
+            dia.setToolTip("How wide the hole is. Add a little for clearance: a 5 mm tip wants about 5.5 mm.")
+            dia.committed.connect(edit(lambda v: c.update(d=max(0.5, float(v or TT.HOLE_D)))))
+            sec.add("Diameter", dia)
+        elif c.get("shape") == "rect":
+            for lab, key in (("Width", "w"), ("Depth (front to back)", "h")):
+                le = LenEdit(doc, c.get(key) or 10.0)
+                le.setToolTip("Size of the %s from %s" % ("hole" if hole else "area",
+                                                          "left to right" if key == "w" else "front to back"))
+                le.committed.connect(edit(lambda v, key=key: c.update({key: max(0.5, float(v or 10.0))})))
+                sec.add(lab, le)
+        dep = LenEdit(doc, c.get("depth"))
+        dep.setToolTip("How deep the hole goes, from the surface round it" if hole else
+                       "How far the top is cut down inside the area")
+        dep.committed.connect(edit(lambda v: c.update(depth=max(0.0, float(v or 0.0)))))
+        sec.add("How deep" if hole else "Cut down by", dep)
+        if hole:
+            top = TT.area_depth_at(b, *TT.shape_centre(c))
+            if top > 0:
+                sec.note("It's in a cut-down area, so it starts %s below the top." % M.with_unit(d, top))
+            row = QHBoxLayout()
+            from PySide6.QtWidgets import QSpinBox
+            n = QSpinBox()
+            n.setRange(1, 40)
+            n.setValue(3)
+            n.setToolTip("How many more holes to add in a row")
+            row.addWidget(QLabel("Add"))
+            row.addWidget(n)
+            for txt, along in (("more →", "x"), ("more ↑", "y")):
+                pb = QPushButton(txt)
+                pb.setToolTip("Add that many more holes in a row %s, %s apart" % (
+                    "to the right" if along == "x" else "towards the back", M.with_unit(d, TT.HOLE_GAP)))
+                pb.clicked.connect(lambda _=False, along=along: (
+                    TT.copy_hole(b, c, n.value(), along), self._changed()))
+                row.addWidget(pb)
+            w = QWidget()
+            w.setLayout(row)
+            sec.add(None, w)
+        rm = QPushButton("Remove")
+        rm.setObjectName("Danger")
+        rm.setToolTip("Take this %s away (Delete)" % ("hole" if hole else "area"))
+        rm.clicked.connect(lambda: (cl.pop(k), setattr(self.canvas, "csel", None), self._changed()))
+        sec.add(None, rm)
+        lay.addWidget(sec)
+
     def _lower_rows(self, sec, doc, d, b, t, o, edit):
         """Sit a tool lower, with the top cut down round it: saves the plastic under a shallow tool that shares a
         holder with a deep one."""
         c = TT.cord(doc, t)
         wraps = c["cord"] == "wrap"
-        low = LenEdit(doc, t.get("lower") if not wraps else None, placeholder_mm=0.0)
-        low.setEnabled(not wraps)
+        low = LenEdit(doc, t.get("lower"), placeholder_mm=0.0)
         low.setToolTip("Sit this tool's pocket lower than the rest, so there's less solid plastic under it. Leave "
                        "it blank to keep it where it is.")
         low.committed.connect(edit(lambda v: t.update(lower=v or None)))
         sec.add("Lower it by", low)
-        if wraps:
-            sec.note("Its cord wraps round it, which already sets how low it sits (Pocket lowered by, under Cord).")
-            return
         drop = TT.lowered(t, c)
         wid = LenEdit(doc, t.get("lowerW"), placeholder_mm=TT.LOWER_W)
         wid.setEnabled(drop > 0)
@@ -708,6 +967,8 @@ class TrayEditor(QDialog):
                        "it. Type 0 for just a deeper pocket.")
         wid.committed.connect(edit(lambda v: t.update(lowerW=v)))
         sec.add("Cut down round it", wid)
+        if drop > 0 and wraps:
+            sec.note("The tool and the space its cord wraps into both sit %s lower." % M.with_unit(d, drop))
         if drop > 0:
             W = TT.lower_width(t)
             if W > 0:
@@ -733,6 +994,9 @@ class TrayEditor(QDialog):
                 self._changed()
             return go
 
+        cl = (b.get("tray") or {}).get("cuts") or []
+        if i is None and self.canvas.csel is not None and self.canvas.csel < len(cl):
+            self._cut_rows(lay, doc, d, b, edit)
         if i is not None:
             t = tools[i]
             o = TT.tool_opts(doc, b, t)

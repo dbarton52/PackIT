@@ -183,6 +183,10 @@ TABLE = {
     "Mirror (left-handed copy)": "Flip the tool over left to right, for a mirror-image tool (M on the drawing)",
     "Sinks in by": "How deep the tool sits in its pocket. Leave it blank for half its height.",
     "Clearance": "Extra room around the tool so it drops in and lifts out easily. 0.5 to 1 mm is typical.",
+    "Lower it by": "Sit this tool's pocket lower than the rest, so a shallow tool beside a deep one doesn't sit on "
+                   "a block of solid plastic. Leave it blank to keep it where it is.",
+    "Cut down round it": "How far the top is cut down round a lowered tool, all round, so your fingers reach it. "
+                         "Type 0 for just a deeper pocket.",
     "Finger room": "Where your fingers go to lift this tool out: notches at the sides, a dip at one end, or none",
     "Turn 90°": "Turn this tool a quarter turn (R)",
     "Copy": "Add another of this tool, just beside it",

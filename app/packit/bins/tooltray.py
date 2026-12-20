@@ -5,6 +5,8 @@ A tray is any Gridfinity or flat bin whose "tools" list is not empty:
   b["tools"] = [{"ref": shape id, "x", "y": centre in the bin (mm, from its front-left
                  corner), "rot": degrees, "mirror": bool, "sink": mm or None,
                  "clearance": mm or None, "grab": None or a toolshape.GRABS key,
+                 "lower": mm or None (sit the tool's pocket this much lower than usual),
+                 "lowerW": mm or None (how far the top is cut down round a lowered tool; None = LOWER_W),
                  cord settings (CORD_DEFAULTS keys; None = the tool's own default)}]
   b["tray"]  = tray settings (TRAY_DEFAULTS)
 
@@ -63,6 +65,7 @@ WRAP = 1.6              # a cord wound round a tool packs tighter than a loose c
 WELL_GAP = 6.0          # channel length between a tool's pocket and its own well
 CH_LEAD = 2.0           # web between a channel's bend and the tool's pocket
 SCOOP_R = 11.0          # finger scoop on the rim of a cord well
+LOWER_W = 12.0          # how far the top is cut down round a lowered tool, unless you say
 
 
 def is_tray(b):
@@ -423,12 +426,43 @@ def wrap_size(doc, b, t, c=None, o=None):
     return max(wmin, W), h
 
 
+def lowered(t, c=None):
+    """How much lower than usual a tool is set by hand ("lower"), in mm: 0 when its cord wraps round it
+    (that sets the drop instead)."""
+    if c is not None and c["cord"] == "wrap":
+        return 0.0
+    try:
+        return max(0.0, min(150.0, float(t.get("lower") or 0.0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def lower_width(t):
+    """How far the top is cut down round a lowered tool (mm); 0 = the pocket just goes deeper."""
+    w = t.get("lowerW")
+    return LOWER_W if w is None else max(0.0, min(60.0, float(w)))
+
+
 def tool_drop(doc, b, t, c=None, o=None):
-    """How much lower than usual a tool's pocket sits (mm): the depth of its cord wrap space, else 0."""
+    """How much lower than usual a tool's pocket sits (mm): the depth of its cord wrap space, or how much
+    you lowered it, else 0."""
     c = c or cord(doc, t)
     if c["cord"] != "wrap":
-        return 0.0
+        return lowered(t, c)
     return wrap_size(doc, b, t, c, o)[1]
+
+
+def step_parts(doc, b, t, o=None, c=None):
+    """The cut-down area round a lowered tool, in bin coordinates: [{"kind": "step", "cs", "depth"}], or []."""
+    o = o or tool_opts(doc, b, t)
+    if o is None:
+        return []
+    drop = lowered(t, c or cord(doc, t))
+    W = lower_width(t)
+    if drop <= 0 or W <= 0:
+        return []
+    sh, clr = o[0], o[1]
+    return [{"kind": "step", "cs": placed(outline_cs(sh, clr + W), t), "depth": drop}]
 
 
 def pocket_depth(doc, b, t, o=None):
@@ -449,20 +483,22 @@ def tool_up(doc, b, t, o=None):
 
 def cord_parts(doc, b, t, bay_leg=True):
     """The cuts that hold a tool's cord, in bin coordinates: a list of
-    {"kind": "well" | "scoop" | "channel" | "leg", "cs": CrossSection, "depth": mm below the insert's top,
-     "bowl": (x, y, radius) for a well}. Empty for a tool without a cord."""
+    {"kind": "well" | "scoop" | "channel" | "leg" | "wrap" | "step", "cs": CrossSection, "depth": mm below the
+     insert's top, "bowl": (x, y, radius) for a well}. A lowered tool's cut-down area ("step") is included too.
+    Empty for a tool with neither."""
     o = tool_opts(doc, b, t)
     if o is None:
         return []
     c = cord(doc, t)
+    parts = step_parts(doc, b, t, o, c)
     if c["cord"] == "none":
-        return []
+        return parts
     m3d = _cs()
     sh, clr, sink, _, _ = o
     pocket_d = sink + clr
     chw = channel_width(c)
-    ch_depth = min(pocket_d, max(c["cordDia"] + 3.0, 6.0))
-    parts = []
+    # a lowered tool's cord leaves it lower down too
+    ch_depth = min(pocket_d, max(c["cordDia"] + 3.0, 6.0)) + lowered(t, c)
     if c["cord"] == "well":
         D, depth = well_size(doc, b, t, c, o)
         start, bend, cen, scoop, leg = _cord_layout(sh, clr, c, D)
@@ -699,19 +735,26 @@ def problems(doc, b):
         parts = cord_parts(doc, b, t)
         if not parts:
             continue
-        what = {"well": "cord well", "wrap": "space the cord wraps into"}.get(cord(doc, t)["cord"], "cord channel")
-        cut = m3d.CrossSection()
-        for part in parts:
-            cut = cut + part["cs"]
-        if (cut - walls_in).area() > 0.5:
-            out.append(("The %s for %s runs into the bin wall." % (what, _name(doc, t)), i))
-        if bay is not None and what == "cord well" and (cut ^ bay).area() > 0.5:
-            out.append(("The cord well for %s runs into the cord bay." % _name(doc, t), i))
-        for j in range(len(tools)):
-            if j == i or grown[j] is None:
+        what_c = {"well": "cord well", "wrap": "space the cord wraps into"}.get(cord(doc, t)["cord"], "cord channel")
+        groups = [("lowered area round", [q for q in parts if q["kind"] == "step"]),
+                  (what_c, [q for q in parts if q["kind"] != "step"])]
+        for what, ps in groups:
+            if not ps:
                 continue
-            if (cut ^ grown[j]).area() > 0.5:
-                out.append(("The %s for %s runs into %s." % (what, _name(doc, t), _name(doc, tools[j])), i))
+            cut = m3d.CrossSection()
+            for part in ps:
+                cut = cut + part["cs"]
+            of = " " if what.endswith("round") else " for "
+            # (a lowered area may reach the wall: it just stops there)
+            if what != "lowered area round" and (cut - walls_in).area() > 0.5:
+                out.append(("The %s%s%s runs into the bin wall." % (what, of, _name(doc, t)), i))
+            if bay is not None and what == "cord well" and (cut ^ bay).area() > 0.5:
+                out.append(("The cord well for %s runs into the cord bay." % _name(doc, t), i))
+            for j in range(len(tools)):
+                if j == i or grown[j] is None:
+                    continue
+                if (cut ^ grown[j]).area() > 0.5:
+                    out.append(("The %s%s%s runs into %s." % (what, of, _name(doc, t), _name(doc, tools[j])), i))
         for part in parts:
             if part["kind"] == "leg" and (part["cs"] ^ fps[i].offset(-1.0, m3d.JoinType.Round)).area() > 2.0:
                 out.append(("The cord channel for %s crosses its own pocket on the way to the cord bay. Turn the "

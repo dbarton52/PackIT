@@ -1462,6 +1462,11 @@ class Doc:
             return None
         if not self.plate.get("splitBig", True):
             return {"xs": [], "ys": [], "n": 1, "ok": False}
+        man = self.holder_cuts(h)
+        if man is not None:
+            xs, ys = man["xs"], man["ys"]
+            ok = all(pc["ok"] for pc in self.holder_pieces(h, xs, ys))
+            return {"xs": list(xs), "ys": list(ys), "n": (len(xs) + 1) * (len(ys) + 1), "ok": ok, "manual": True}
         bx, by = self.bed_room()
         best = None
         for ax, ay in ((bx, by), (by, bx)):
@@ -1476,6 +1481,69 @@ class Doc:
         ok = all(cuts[0][i + 1] - cuts[0][i] <= ax + .01 for i in range(len(cuts[0]) - 1)) and \
             all(cuts[1][j + 1] - cuts[1][j] <= ay + .01 for j in range(len(cuts[1]) - 1))
         return {"xs": xs, "ys": ys, "n": (len(xs) + 1) * (len(ys) + 1), "ok": ok}
+
+    # cuts placed by hand (the holder's Pieces window). They're kept with the holder as it's placed:
+    # turning or resizing it goes back to PackIT's own cuts.
+    def _cut_key(self, h):
+        dm = self.dims(h)
+        return [int(h.get("rot", 0)) % 360, round(dm["w"], 1), round(dm["d"], 1)]
+
+    def holder_cuts(self, h):
+        """The cuts placed by hand on a holder, {"xs","ys"} in its placed frame, or None to work them out."""
+        c = h.get("cuts")
+        if not c or c.get("key") != self._cut_key(h):
+            return None
+        dm = self.dims(h)
+        xs = sorted(v for v in c.get("xs", []) if 1.0 < v < dm["w"] - 1.0)
+        ys = sorted(v for v in c.get("ys", []) if 1.0 < v < dm["d"] - 1.0)
+        return {"xs": xs, "ys": ys}
+
+    def set_holder_cuts(self, h, xs, ys):
+        h["cuts"] = {"key": self._cut_key(h), "xs": sorted(round(v, 1) for v in xs),
+                     "ys": sorted(round(v, 1) for v in ys)}
+
+    def clear_holder_cuts(self, h):
+        h.pop("cuts", None)
+
+    def holder_pieces(self, h, xs=None, ys=None):
+        """Each piece of a split holder: [{"i","j","x","y","w","d","ok"}] in its placed frame; ok when it
+        fits the printable area of the bed (either way round)."""
+        dm = self.dims(h)
+        if xs is None or ys is None:
+            sp = self.split_plan(h)
+            xs, ys = (sp["xs"], sp["ys"]) if sp else ([], [])
+        cx = [0.0] + sorted(xs) + [dm["w"]]
+        cy = [0.0] + sorted(ys) + [dm["d"]]
+        out = []
+        for j in range(len(cy) - 1):
+            for i in range(len(cx) - 1):
+                w, d = cx[i + 1] - cx[i], cy[j + 1] - cy[j]
+                out.append({"i": i, "j": j, "x": cx[i], "y": cy[j], "w": w, "d": d,
+                            "ok": self.fits_bed(w - .01, d - .01)})
+        return out
+
+    def even_holder_cuts(self, h):
+        """Cuts that split a holder into pieces of the same size, as few as fit the bed: (xs, ys)."""
+        dm = self.dims(h)
+        w, d = dm["w"], dm["d"]
+        bx, by = self.bed_room()
+        best = None
+        for ax, ay in ((bx, by), (by, bx)):
+            nx, ny = max(1, math.ceil(w / ax - 1e-9)), max(1, math.ceil(d / ay - 1e-9))
+            if best is None or nx * ny < best[0] or (nx * ny == best[0] and abs(w / nx - d / ny) < best[3]):
+                best = (nx * ny, nx, ny, abs(w / nx - d / ny))
+        _, nx, ny, _ = best
+        return [round(w * i / nx, 1) for i in range(1, nx)], [round(d * j / ny, 1) for j in range(1, ny)]
+
+    def cuts_through_pockets(self, h, xs, ys):
+        """How many of the given cuts go through a pocket or tool."""
+        busy = self._busy_spans(h)
+        n = 0
+        for k, vs in ((0, xs), (1, ys)):
+            for v in vs:
+                if any(b[k][0] + 0.5 < v < b[k][1] - 0.5 for b in busy):
+                    n += 1
+        return n
 
     def _busy_spans(self, h):
         """Spans of a holder's cutouts along x and along y, in its placed frame: where a seam would

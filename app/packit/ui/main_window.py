@@ -1148,6 +1148,27 @@ class MainWindow(QMainWindow):
             else:
                 self.say("Updated the pockets in %s." % h["name"])
 
+    def split_holder(self, hid):
+        """Choose where a holder too big for the print bed is cut into pieces."""
+        from .holdersplit import HolderCutsDialog
+        h = self.doc.find(hid)
+        if h is None or self.doc.split_plan(h) is None:
+            return
+        dlg = HolderCutsDialog(self, self.doc, h)
+        if not dlg.exec() or not dlg.result:
+            return
+        how, cuts = dlg.result
+
+        def go():
+            hh = self.doc.find(hid)
+            if how == "auto":
+                self.doc.clear_holder_cuts(hh)
+            else:
+                self.doc.set_holder_cuts(hh, *cuts)
+        if self.mutate(go):
+            self.say("%s will print in the pieces you chose." % h["name"] if how != "auto" else
+                     "%s goes back to PackIT's own cuts." % h["name"])
+
     def cord_shaped(self, hid):
         """Ask the power-cord questions (where it comes out, where it goes, how big) for each tool in a holder of
         shaped pockets, and keep the answers with the tool in My tools too."""

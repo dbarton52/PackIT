@@ -8,7 +8,8 @@ A shaped holder's parameters (h["p"]):
   p["tools"]  = [{"ref", "x", "y", "rot", "mirror", "sink", "clearance", "grab"}], as in a tool tray:
                  x, y is the tool's centre from the holder's front-left corner, y towards the back
   p["shapes"] = {ref: tool shape}, copies of the library tools, so a layout opens the same on any computer
-  p["tray"]   = tray settings (bins.tooltray.TRAY_DEFAULTS; only "tops" and "protrude" matter here)
+  p["tray"]   = tray settings (bins.tooltray.TRAY_DEFAULTS; "tops", "protrude", the finger channel and the
+                 shared cord bay matter here)
   p["w"], p["d"] = the holder's size
 
 No Qt.
@@ -56,6 +57,10 @@ def depth(p):
     """How deep the deepest pocket goes below the top, clearance and the floor under it included."""
     d, b = pseudo(p)
     deep = [o[2] + o[1] for o in (TT.tool_opts(d, b, t) for t in b["tools"]) if o]
+    deep += [TT.cord_depth(d, b, t) for t in b["tools"] if TT.shape(d, t["ref"])]
+    bs = TT.bay_size(d, b)
+    if bs:
+        deep.append(bs[1])
     return max(deep or [5.0]) + UNDER
 
 
@@ -96,6 +101,10 @@ def _outlines(p, with_grab):
                 continue
             for poly in cs.to_polygons():
                 out.append((kind, [(float(x), D - float(y)) for x, y in poly]))
+    br = TT.bay_rect(d, b)
+    if br:
+        x0, y0, x1, y1 = br
+        out.append(("grab", [(x0, D - y0), (x1, D - y0), (x1, D - y1), (x0, D - y1)]))
     return out
 
 
@@ -119,6 +128,7 @@ def cavity(p, H, floor):
         c = G.tool_pocket(d, b, t, n)
         if c is not None:
             cuts.append(c)
+    cuts += G.cord_cuts(d, b, n)
     ch = TT.channel_rect(d, b)
     if ch:
         cs = m3d.CrossSection([G.rr_poly((ch[0], ch[1], ch[2], ch[3],

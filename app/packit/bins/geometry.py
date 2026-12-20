@@ -411,6 +411,50 @@ def tool_pocket(doc, b, t, n):
     return _placed3(cav, t)
 
 
+def _bowl(R, depth, top_extra=0.5):
+    """A round well with a rounded bottom edge, so a coil of cord slides up and out: axis on z,
+    floor at z=0, open above `depth`."""
+    rf = max(0.0, min(R * 0.45, depth * 0.6, 12.0))
+    n = 10
+    prof = [(0.0, 0.0)]
+    for k in range(n + 1):
+        a = -math.pi / 2 + (math.pi / 2) * k / n
+        prof.append((R - rf + rf * math.cos(a), rf + rf * math.sin(a)))
+    prof += [(R, depth + top_extra), (0.0, depth + top_extra)]
+    return m3d.Manifold.revolve(m3d.CrossSection([prof]), 96)
+
+
+def cord_cuts(doc, b, n):
+    """The cord wells, scoops, channels and the shared cord bay of a tray, as solids to cut away
+    (bin coordinates; n holds "insert", the insert's top, and "floor_top")."""
+    top = n["insert"] + 0.5
+    cuts = []
+
+    def z_of(depth):
+        return max(n["floor_top"], n["insert"] - depth)
+
+    for t in b.get("tools") or []:
+        try:
+            parts = TT.cord_parts(doc, b, t)
+        except Exception:
+            continue
+        for part in parts:
+            z0 = z_of(part["depth"])
+            if part.get("bowl"):
+                x, y, R = part["bowl"]
+                cuts.append(_bowl(R, n["insert"] - z0, top - n["insert"]).translate((x, y, z0)))
+            else:
+                cuts.append(m3d.Manifold.extrude(part["cs"], top - z0).translate((0, 0, z0)))
+    br = TT.bay_rect(doc, b)
+    if br:
+        depth = TT.bay_size(doc, b)[1]
+        z0 = z_of(depth)
+        r = min(10.0, (br[2] - br[0]) / 2 - 0.01, (br[3] - br[1]) / 2 - 0.01)
+        cs = m3d.CrossSection([rr_poly((br[0], br[1], br[2], br[3], r))])
+        cuts.append(m3d.Manifold.extrude(cs, top - z0).translate((0, 0, z0)))
+    return cuts
+
+
 def tool_tray_solid(doc, b, H=None):
     """A Gridfinity or flat bin filled with a solid insert, with a pocket for each tool."""
     n = TT.numbers(doc, b)
@@ -435,6 +479,10 @@ def tool_tray_solid(doc, b, H=None):
             c = None
         if c is not None:
             cuts.append(c)
+    try:
+        cuts += cord_cuts(doc, b, n)
+    except Exception as e:
+        notes.append("The cord storage couldn't be cut: %s" % e)
     ch = TT.channel_rect(doc, b)
     if ch:
         cs = m3d.CrossSection([rr_poly((ch[0], ch[1], ch[2], ch[3], min(4.0, (ch[2] - ch[0]) / 2 - 0.01,
@@ -526,8 +574,11 @@ def parts_for(doc, include=None):
                 H = TT.height(doc, b)
                 key = "tray|%d|%r|%r|%r|%.2f|%.2f|%s|%s|%r" % (
                     b["id"], sorted((t["ref"], round(t["x"], 3), round(t["y"], 3), t.get("rot"), t.get("mirror"),
-                                     t.get("sink"), t.get("clearance"), t.get("grab")) for t in b["tools"]),
-                    sorted(TT.settings(b).items()), [TS.shape_hash(TT.shape(doc, t["ref"]) or {}) for t in b["tools"]],
+                                     t.get("sink"), t.get("clearance"), t.get("grab"),
+                                     repr([t.get(c) for c in TT.CORD_KEYS])) for t in b["tools"]),
+                    sorted(TT.settings(b).items()),
+                    [(TS.shape_hash(TT.shape(doc, t["ref"]) or {}),
+                      repr(sorted(((TT.shape(doc, t["ref"]) or {}).get("defaults") or {}).items()))) for t in b["tools"]],
                     b["w"], b["d"], k, doc.wall(b), (doc.floor(b), b.get("cornerMag"), doc.d.get("gfPlateMagnets")))
                 name = ("Gridfinity %dx%d tool tray %s" % (M.Doc.gf_units(b) + (label,)) if gf
                         else "Tool tray %sx%s %s" % (M.fmt(b["w"]), M.fmt(b["d"]), label))

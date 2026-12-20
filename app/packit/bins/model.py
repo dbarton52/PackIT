@@ -115,13 +115,20 @@ _frac = re.compile(r"^(\d+(?:\.\d+)?)\s+(\d+)/(\d+)$")
 
 
 def parse_length(doc, text):
-    """'11.75', '11 3/4', '3/4', '11.75in', '11.75"', '298mm' -> mm (or None)."""
+    """'11.75', '11 3/4', '3/4', '11.75in', '11.75"', '298mm', '6 ft', '1.8m', '30cm' -> mm (or None)."""
     t = str(text).strip().lower()
     if not t:
         return None
     unit = doc["units"]
+    scale = 1.0
     if t.endswith("mm"):
         unit, t = "mm", t[:-2].strip()
+    elif t.endswith("cm"):
+        unit, t, scale = "mm", t[:-2].strip(), 10.0
+    elif t.endswith("ft") or t.endswith("'"):
+        unit, t, scale = "in", t.rstrip("'").removesuffix("ft").strip(), 12.0
+    elif t.endswith("m"):
+        unit, t, scale = "mm", t[:-1].strip(), 1000.0
     elif t.endswith("in") or t.endswith('"'):
         unit, t = "in", t.rstrip('"').removesuffix("in").strip()
     m = _frac.match(t)
@@ -137,6 +144,7 @@ def parse_length(doc, text):
         return None
     if not math.isfinite(v):
         return None
+    v *= scale
     return v * IN if unit == "in" else v
 
 

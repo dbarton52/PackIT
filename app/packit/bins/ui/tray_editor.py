@@ -83,14 +83,15 @@ class TrayCanvas(QWidget):
         p.setPen(QPen(QColor("#8b968f"), 1, Qt.DashLine))
         p.setBrush(QColor("#f9f6ee"))
         p.drawRoundedRect(inner, max(0, R - ins * s), max(0, R - ins * s))
-        if b["kind"] == "gf":
+        pitch = TT.cell_pitch(b)
+        if pitch:
             p.setPen(QPen(QColor(120, 110, 150, 60), 1))
-            u, v = M.Doc.gf_units(b)
+            u, v = TT.cells_for(b["w"], pitch), TT.cells_for(b["d"], pitch)
             for i in range(1, u):
-                x = i * M.GF - M.GFGAP / 2
+                x = i * pitch - M.GFGAP / 2
                 p.drawLine(self.to(x, 0), self.to(x, b["d"]))
             for j in range(1, v):
-                y = j * M.GF - M.GFGAP / 2
+                y = j * pitch - M.GFGAP / 2
                 p.drawLine(self.to(0, y), self.to(b["w"], y))
         ch = TT.channel_rect(doc, b)
         if ch:
@@ -427,11 +428,17 @@ class TrayEditor(QDialog):
             return
         if units:
             n = int(v)
+            pitch = TT.cell_pitch(self.b) or M.GF
             if n > 30:
-                QMessageBox.information(self, "Bin size", "Width and depth here are in 42 mm Gridfinity units. "
-                                        "Type 3 for a bin 3 units (125.5 mm) across.")
+                if self.b["kind"] == "gf":
+                    QMessageBox.information(self, "Bin size", "Width and depth here are in 42 mm Gridfinity units. "
+                                            "Type 3 for a bin 3 units (125.5 mm) across.")
+                else:
+                    QMessageBox.information(self, "Holder size", "Width and depth here are in %g mm cells of the "
+                                            "plate. Type 3 for a holder 3 cells (%g mm) across." %
+                                            (pitch, 3 * pitch - M.GFGAP))
                 return
-            val = max(1, n) * M.GF - M.GFGAP
+            val = max(1, n) * pitch - M.GFGAP
         else:
             val = max(20.0, float(v))
         TT.resize(self.b, **{key: val})
@@ -590,14 +597,26 @@ class TrayEditor(QDialog):
                 small = TT.smaller_fit(self.wdoc, self.b)
             except Exception:
                 small = None
+            pitch = TT.cell_pitch(self.b)
             if small:
                 d = self.wdoc.d
-                if self.b["kind"] == "gf":
-                    u, v = (round((x + M.GFGAP) / M.GF) for x in small)
-                    msg += " As they're placed now, they'd fit a %d × %d bin. Press Size the bin to the tools." % (u, v)
+                if pitch:
+                    u, v = (round((x + M.GFGAP) / pitch) for x in small)
+                    msg += " As they're placed now, they'd fit a %d × %d %s. Press Size the bin to the tools." % (
+                        u, v, "holder" if self.holder else "bin")
                 else:
                     msg += " As they're placed now, they'd fit %s %s. Press Size the bin to the tools." % (
                         M.dims(d, small[0], small[1]), M.unit_label(d))
+            elif pitch:
+                try:
+                    tight = TT.cell_squeeze(self.wdoc, self.b)
+                except Exception:
+                    tight = []
+                for axis, n, over in tight:
+                    msg += (" The tools need %s more %s than %d cells give; turn or move them closer, or lower a "
+                            "clearance, and it can be %d cells %s." % (
+                                M.with_unit(self.wdoc.d, over), "width" if axis == "w" else "depth", n - 1, n - 1,
+                                "wide" if axis == "w" else "deep"))
             self._prob_lbl.setText(msg)
             self._prob_lbl.setStyleSheet("color:%s" % C["ink2"])
 
@@ -676,14 +695,20 @@ class TrayEditor(QDialog):
             sec.add(None, w)
             lay.addWidget(sec)
 
-        sec = Section("The bin", key="tray-bin")
-        if b["kind"] == "gf":
-            u, v = M.Doc.gf_units(b)
-            sec.note("Gridfinity %d × %d units (%s %s)" % (u, v, M.dims(d, b["w"], b["d"]), M.unit_label(d)))
+        sec = Section("The holder" if self.holder else "The bin", key="tray-bin")
+        pitch = TT.cell_pitch(b)
+        if pitch:
+            u, v = TT.cells_for(b["w"], pitch), TT.cells_for(b["d"], pitch)
+            if b["kind"] == "gf":
+                sec.note("Gridfinity %d × %d units (%s %s)" % (u, v, M.dims(d, b["w"], b["d"]), M.unit_label(d)))
+            else:
+                sec.note("%d × %d cells of the plate (%s %s). The plate rounds holders up to whole cells, so this "
+                         "is the size it prints." % (u, v, M.dims(d, b["w"], b["d"]), M.unit_label(d)))
             row = QHBoxLayout()
             for lab, key, val in (("Width", "w", u), ("Depth", "d", v)):
                 e = LenEdit(doc, val, unit="u", integer=True)
-                e.setToolTip("In 42 mm Gridfinity units: type 3 for a bin 3 units across")
+                e.setToolTip("In 42 mm Gridfinity units: type 3 for a bin 3 units across" if b["kind"] == "gf" else
+                             "In %g mm cells of the plate: type 3 for a holder 3 cells across" % pitch)
                 e.committed.connect(edit(lambda n, key=key: self._set_size(key, n, units=True)))
                 row.addWidget(QLabel(lab))
                 row.addWidget(e)

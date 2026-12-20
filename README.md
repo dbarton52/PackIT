@@ -94,7 +94,7 @@ A scan doesn't know which way is up. **Tools > Orient a scan for Fusion 360…**
 
 The same saved tools work in a tool box insert. They're listed under **My tools: shaped pockets** in the holder list; drag one into the box and its pocket follows the tool's underside, just like in a tool tray. **Add a tool…** under that list makes a new one from a 3D scan, photos on the marker sheet, or measurements, and drops it in.
 
-Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket.
+Select the holder and press **Arrange tools and pockets…** to put several tools in one holder, turn and mirror them, and set how deep each sinks, its clearance and its finger room. The holder's height follows the deepest pocket. On a Gridfinity or peg-grid plate the holder is shown at its printed size, in whole cells of the plate, and **Size the bin to the tools** keeps to whole cells; the checks say when moving the tools a few millimetres closer would save a cell.
 
 ### Base pieces
 

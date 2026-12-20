@@ -659,19 +659,42 @@ def needed_size(doc, b, margin=3.0):
     return w, d, cx, cy
 
 
+def cell_pitch(b):
+    """The cell a bin's size rounds up to (mm), or None for a bin sized to the millimetre. Gridfinity bins use
+    42 mm cells; a holder in a tool box insert on a Gridfinity or peg-grid plate carries the plate's pitch in
+    b["cell"], so the tray editor shows it at the size it will be printed."""
+    if b["kind"] == "gf":
+        return M.GF
+    return float(b["cell"]) if b.get("cell") else None
+
+
+def cells_for(v, pitch):
+    """Whole cells needed for v mm (a bin n cells across is n * pitch - 0.5)."""
+    return max(1, math.ceil((v + M.GFGAP) / pitch - 1e-6))
+
+
+def round_size(b, w, d):
+    """(w, d) rounded up to whole cells, or to the next millimetre for a bin without cells."""
+    pitch = cell_pitch(b)
+    if pitch:
+        return cells_for(w, pitch) * pitch - M.GFGAP, cells_for(d, pitch) * pitch - M.GFGAP
+    return math.ceil(w), math.ceil(d)
+
+
+def _fit_margin(b):
+    # a holder that rounds up to cells gets its slack from the rounding; no extra margin to push it a cell larger
+    return 0.0 if b["kind"] != "gf" and b.get("cell") else 3.0
+
+
 def size_to_tools(doc, b):
     """Resize the bin (sets w, d) around its tools, keeping the tools where they are relative to
-    each other. Gridfinity bins grow to whole units. Returns the new (w, d) or None.
-    The caller moves the bin so it stays put on the drawer."""
-    r = needed_size(doc, b)
+    each other. Bins with cells (Gridfinity, or a holder on a gridded plate) grow to whole cells.
+    Returns the new (w, d) or None. The caller moves the bin so it stays put on the drawer."""
+    r = needed_size(doc, b, _fit_margin(b))
     if r is None:
         return None
     w, d, cx, cy = r
-    if b["kind"] == "gf":
-        w = max(1, math.ceil((w + M.GFGAP) / M.GF - 1e-6)) * M.GF - M.GFGAP
-        d = max(1, math.ceil((d + M.GFGAP) / M.GF - 1e-6)) * M.GF - M.GFGAP
-    else:
-        w, d = math.ceil(w), math.ceil(d)
+    w, d = round_size(b, w, d)
     for t in b.get("tools") or []:
         t["x"] += w / 2 - cx
         t["y"] += d / 2 - cy
@@ -680,6 +703,26 @@ def size_to_tools(doc, b):
         b["tray"]["channelPos"] = None
     b["w"], b["d"] = float(w), float(d)
     return w, d
+
+
+def cell_squeeze(doc, b):
+    """For a bin with cells: [(axis "w" or "d", cells it takes now, mm to save for one cell fewer)] for each
+    side where the tools as placed would fit one cell fewer if they took up a little less room (under 12 mm)."""
+    pitch = cell_pitch(b)
+    if not pitch:
+        return []
+    r = needed_size(doc, b, _fit_margin(b))
+    if r is None:
+        return []
+    out = []
+    for axis, need in (("w", r[0]), ("d", r[1])):
+        n = cells_for(need, pitch)
+        if n < 2 or n < cells_for(b[axis], pitch):
+            continue
+        over = need - ((n - 1) * pitch - M.GFGAP)
+        if 0 < over < 12.0:
+            out.append((axis, n, over))
+    return out
 
 
 def shift_tools(b, dx, dy):
@@ -704,16 +747,11 @@ def resize(b, w=None, d=None):
 
 def smaller_fit(doc, b):
     """(w, d) of the smallest bin the tools fit in as they're placed now, when that's smaller
-    than the bin is (Gridfinity bins in whole units); None otherwise."""
-    r = needed_size(doc, b)
+    than the bin is (bins with cells in whole cells); None otherwise."""
+    r = needed_size(doc, b, _fit_margin(b))
     if r is None:
         return None
-    w, d = r[0], r[1]
-    if b["kind"] == "gf":
-        w = max(1, math.ceil((w + M.GFGAP) / M.GF - 1e-6)) * M.GF - M.GFGAP
-        d = max(1, math.ceil((d + M.GFGAP) / M.GF - 1e-6)) * M.GF - M.GFGAP
-    else:
-        w, d = math.ceil(w), math.ceil(d)
+    w, d = round_size(b, r[0], r[1])
     if w < b["w"] - 0.5 or d < b["d"] - 0.5:
         return w, d
     return None

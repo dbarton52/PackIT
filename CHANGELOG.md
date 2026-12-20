@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.3
+
+- **Fixed: Arrange tools and pockets showed a holder smaller than it prints.** On a Gridfinity plate (or a peg grid that rounds holders to the grid) the layout rounds a shaped holder up to whole cells, so a holder sized to 172 × 132 mm in the editor became 5 × 4 cells (209.5 × 167.5 mm) on the plate and in the exported model, with a thick rim of extra plastic all round. The editor now opens the holder at the size it prints, draws the cell lines, and shows its width and depth in cells. **Size the bin to the tools** rounds to whole cells without the extra 3 mm fitting margin (the rounding already leaves room), so it often comes out a cell smaller than before, and the checks tell you when the tools are only a few millimetres too wide or deep for one cell fewer. Open **Arrange tools and pockets…** on an existing holder and press **Size the bin to the tools** to shrink it.
+
 ## 2.6.2
 
 - **Fixed: spikes and ledges on the walls of pockets cut from a scan.** Round the edge of a scan the scanner sees the tool's sides, and noise there (a face tilted a little downward, a ragged bottom edge, a bump) was read as the tool's underside, so thin pillars and ledges of material stood up against the pocket wall, some nearly as tall as the pocket. Now, where the pocket goes straight down because the scan has no bottom, the floor near the wall goes straight down too, and any bit of floor narrower than 3 mm that stands up is taken off. Both only ever make a pocket roomier, never tighter, and a tool whose underside was scanned (a round handle, say) still gets a pocket that cups it. Tools you saved before are fixed as soon as their pocket is cut, with no rescanning, and **Edit cutout** shows the cleaned floor.

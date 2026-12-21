@@ -420,6 +420,23 @@ class Inspector(QWidget):
                 change(go, True)
             rim.toggled.connect(set_rim)
             sec.add(None, rim)
+            if shaped.stacks(h["p"]):
+                dm = doc.dims(h)
+                rd, rb = shaped.printed(h["p"], dm["uw"], dm["ud"])
+
+                def set_tray(**kw):
+                    change(lambda x: x["p"].setdefault("tray", {}).update(kw), True)
+                rt = LenEdit(doc, TT.settings(rb).get("rimT"), placeholder_mm=round(TT.rim_thickness(rd, rb), 1))
+                rt.setToolTip(TT.RIM_T_TIP)
+                rt.committed.connect(lambda v: set_tray(rimT=v or None))
+                sec.add("Rim thickness", rt)
+                rb_ = QCheckBox("Ribs inside the rim")
+                rb_.setToolTip(TT.RIBS_TIP)
+                rb_.setChecked(TT.settings(rb).get("ribs") is not False)
+                rb_.toggled.connect(lambda on: set_tray(ribs=bool(on)))
+                sec.add(None, rb_)
+                if TT.ribs_text(rd, rb):
+                    sec.note(TT.ribs_text(rd, rb))
             need = shaped.needed_height(h["p"], fl, doc.gf_on())
             if float(h["h"]) < need - 0.05:
                 sec.note("The deepest pocket needs the holder %s tall; at this height the pockets are cut "

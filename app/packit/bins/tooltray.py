@@ -620,9 +620,148 @@ def inner_inset(doc, b):
     w = doc.wall(b)
     st = settings(b)
     stacks = st["walls"] != "flush"
+    if has_rim(b):
+        return max(w, rim_thickness(doc, b)) + 0.05
     if b["kind"] == "gf":
         return max(w, 2.6 if stacks else w) + 0.05
     return (max(w, 3.2) if stacks else w) + 0.05
+
+
+# ------------------------------------------------------------------ a holder's stacking rim
+# A shaped holder in a tool box can have a rim that reaches past its tallest tool, so something can stack on it
+# ("holderWalls": "stack"). A tall thin wall bows outward in the middle, so a tall rim is thicker, and has ribs
+# inside it. Two tray settings, both optional:
+#   "rimT": the rim's thickness (mm); None works it out from the rim's height and the room round the tools
+#   "ribs": False for no ribs
+RIM_T = 3.2             # the thinnest rim PackIT chooses
+RIM_T_TALL = 4.8        # and the thickest
+RIM_T_RANGE = (2.4, 10.0)       # what you can type
+RIB_W = 2.4             # a rib's thickness
+RIB_REACH = (4.0, 10.0)         # how far a rib reaches in from the rim at its foot: least and most
+RIB_CLEAR = 1.0         # room between a rib and a pocket or cord space
+RIB_MIN_RISE = 20.0     # a rim shorter than this is stiff enough without ribs
+RIM_T_TIP = ("How thick the rim is. Leave it blank and PackIT makes a tall rim thicker, up to 4.8 mm, where there's "
+             "room round the tools. A thicker rim bows out less under what you stack on it.")
+RIBS_TIP = ("Small triangular ribs along the inside of the rim, near the middle of each wall, so it can't bow outward. "
+            "They keep clear of the tools and cords. A rim under 20 mm tall doesn't need them.")
+RIB_SEAM = 4.0          # a rib's middle stays this far from where a big holder is cut
+
+
+def has_rim(b):
+    return b["kind"] != "gf" and settings(b).get("holderWalls") == "stack"
+
+
+def rim_rise(doc, b):
+    """How far the rim reaches above the pockets' top surface to clear the tallest tool (mm)."""
+    return max([tool_up(doc, b, t) for t in b.get("tools") or [] if shape(doc, t["ref"])] or [0.0]) + TOP_ROOM
+
+
+def rim_wanted(doc, b):
+    """The rim's thickness when nothing is in its way: what you typed, or thicker the taller it is."""
+    v = settings(b).get("rimT")
+    if v:
+        return max(RIM_T_RANGE[0], min(RIM_T_RANGE[1], float(v)))
+    return max(RIM_T, min(RIM_T_TALL, round(rim_rise(doc, b) * 0.09 / 0.4) * 0.4))
+
+
+def rim_thickness(doc, b):
+    """The rim's thickness (mm). PackIT's own choice never takes room a pocket or cord space already uses."""
+    want = rim_wanted(doc, b)
+    if settings(b).get("rimT") or want <= RIM_T:
+        return want
+    if bay_tools(doc, b):
+        return RIM_T            # the cord bay sits against the rim, so a thicker one would move it
+    room = want
+    for t in b.get("tools") or []:
+        if shape(doc, t["ref"]) is None:
+            continue
+        pocket, _ = footprint(doc, b, t, with_grab=False)
+        for cs, gap in [(pocket, EDGE_GAP)] + [(q["cs"], 0.0) for q in cord_parts(doc, b, t) if q["kind"] != "step"]:
+            if not cs.is_empty():
+                x0, y0, x1, y1 = cs.bounds()
+                room = min(room, min(x0, y0, b["w"] - x1, b["d"] - y1) - gap - 0.05)
+    for q in shape_parts(b):
+        if q["kind"] == "hole":
+            x0, y0, x1, y1 = q["cs"].bounds()
+            room = min(room, min(x0, y0, b["w"] - x1, b["d"] - y1) - 0.05)
+    return max(RIM_T, room)
+
+
+def rim_ribs(doc, b, avoid_x=(), avoid_y=()):
+    """The ribs that brace the rim, in bin coordinates: [{"wall": "front" | "back" | "left" | "right", "at": where
+    along that wall, "reach": how far in its foot goes}]. They're spread about the middle of each wall and moved, shortened
+    or left out to stay clear of the pockets, finger room, cord space and anything cut into the top.
+    avoid_x, avoid_y: where the holder is cut into pieces, so no rib is split down its length."""
+    if not has_rim(b) or settings(b).get("ribs") is False or rim_rise(doc, b) < RIB_MIN_RISE:
+        return []
+    m3d = _cs()
+    ins, w, d = inner_inset(doc, b), float(b["w"]), float(b["d"])
+    lo, hi = RIB_REACH
+    busy = [q["cs"] for q in shape_parts(b)]
+    for t in b.get("tools") or []:
+        if shape(doc, t["ref"]) is None:
+            continue
+        busy += [cs for cs in footprint(doc, b, t) if cs is not None]
+        busy += [q["cs"] for q in cord_parts(doc, b, t)]
+    for r in (bay_rect(doc, b), channel_rect(doc, b)):
+        if r:
+            busy.append(m3d.CrossSection.square((r[2] - r[0], r[3] - r[1])).translate((r[0], r[1])))
+    busy = m3d.CrossSection.batch_boolean(busy, m3d.OpType.Add).offset(RIB_CLEAR, m3d.JoinType.Round) \
+        if busy else m3d.CrossSection()
+    out = []
+    for wall, L, cuts_at in (("front", w, avoid_x), ("back", w, avoid_x), ("left", d, avoid_y), ("right", d, avoid_y)):
+        span = L - 2 * ins
+        if span < 40.0:
+            continue
+        # this wall's strip, turned so x runs along the wall and y in from the rim's inside face
+        near = {"front": lambda: busy.translate((0, -ins)),
+                "back": lambda: busy.mirror((0, 1)).translate((0, d - ins)),
+                "left": lambda: busy.mirror((1, -1)).translate((0, -ins)),
+                "right": lambda: busy.mirror((1, -1)).mirror((0, 1)).translate((0, w - ins))}[wall]()
+        near = near ^ m3d.CrossSection.square((L, hi)).translate((0, 0))
+        n = 1 if span < 90.0 else 3 if span < 280.0 else 5
+        step = span / (n + 1)
+        for k in range(1, n + 1):
+            best = None
+            for j in range(int(step * 0.4 / 2.0) + 1):
+                for off in ((0.0,) if j == 0 else (2.0 * j, -2.0 * j)):
+                    at = ins + step * k + off
+                    if any(abs(at - c) < RIB_SEAM for c in cuts_at):
+                        continue
+                    hit = near ^ m3d.CrossSection.square((RIB_W, hi)).translate((at - RIB_W / 2, 0))
+                    reach = hi if hit.is_empty() else min(hi, hit.bounds()[1])
+                    if reach >= lo and (best is None or reach - 0.1 * abs(off) > best[0]):
+                        best = (reach - 0.1 * abs(off), at, reach)
+            if best:
+                out.append({"wall": wall, "at": best[1], "reach": best[2]})
+    return out
+
+
+def rib_rects(doc, b, ribs):
+    """Each rib's footprint (x0, y0, x1, y1) in bin coordinates."""
+    ins, w, d, h = inner_inset(doc, b), b["w"], b["d"], RIB_W / 2
+    out = []
+    for r in ribs:
+        a, e = r["at"], ins + r["reach"]
+        out.append({"front": (a - h, ins, a + h, e), "back": (a - h, d - e, a + h, d - ins),
+                    "left": (ins, a - h, e, a + h), "right": (w - e, a - h, w - ins, a + h)}[r["wall"]])
+    return out
+
+
+def ribs_text(doc, b):
+    """A sentence on the ribs, for the panels. '' when the rim is too low to need them or they're turned off."""
+    if not has_rim(b) or settings(b).get("ribs") is False or rim_rise(doc, b) < RIB_MIN_RISE:
+        return ""
+    ribs = rim_ribs(doc, b)
+    bare = [x for x in ("front", "back", "left", "right") if not any(r["wall"] == x for r in ribs)]
+    if len(bare) == 4:
+        return "There's no room for ribs between the rim and the pockets. A wider or deeper holder makes room."
+    s = "%d rib%s inside the rim." % (len(ribs), "" if len(ribs) == 1 else "s")
+    if bare:
+        more = "deeper" if not {"left", "right"} & set(bare) else "wider" if not {"front", "back"} & set(bare) \
+            else "wider and deeper"
+        s += " No room for any on the %s; a %s holder makes room." % (" or ".join(bare), more)
+    return s
 
 
 # ------------------------------------------------------------------ heights
@@ -992,7 +1131,13 @@ def needed_size(doc, b, margin=3.0):
     if allcs.is_empty():
         return None
     x0, y0, x1, y1 = allcs.bounds()
-    inset = inner_inset(doc, b) + EDGE_GAP + margin
+    edge = inner_inset(doc, b)
+    if has_rim(b) and not cell_pitch(b):
+        # leave room for the rim at its full thickness (one that rounds up to cells uses what the rounding leaves)
+        edge = max(edge, rim_wanted(doc, b) + 0.05)
+    elif has_rim(b) and not settings(b).get("rimT"):
+        edge = RIM_T + 0.05
+    inset = edge + EDGE_GAP + margin
     w, d = (x1 - x0) + 2 * inset, (y1 - y0) + 2 * inset
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     if bay_tools(doc, b):

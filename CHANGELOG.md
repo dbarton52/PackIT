@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.0
+
+- **Stiffer stacking rims.** A rim that reaches well above the tools could bow outward in the middle with something stacked on it. In a shaped holder with **Rim tall enough to stack on top** (in the holder's panel, or **Outer walls** in **Arrange tools and pockets…**):
+  - **Ribs inside the rim** adds small triangular ribs along each wall, near its middle, on rims 20 mm and taller. They move, shorten or are left out to stay clear of the pockets, finger room, cord space, holes and cut-down areas, and of the cuts in a holder that prints in pieces. The panel says how many there are and which walls have no room, and **Arrange tools and pockets…** draws them. They print without supports. Untick it for a plain rim.
+  - **Rim thickness** sets how thick the rim is, 2.4 to 10 mm. Leave it blank and PackIT makes a tall rim thicker, from 3.2 mm up to 4.8 mm, without taking room from a pocket or a cord. **Size the bin to the tools** leaves room for it, unless the plate rounds the holder up to whole cells.
+  On a Gridfinity plate the stacking lip keeps its shape. A stacking holder in a layout you saved before gets the ribs, and a thicker rim where there's room, the next time you export it.
+
 ## 2.9.0
 
 - **Cut down an area of the top.** In the tool tray editor, and in **Arrange tools and pockets…** for a shaped holder in a tool box, **Cut down an area** lets you choose which part of the top to cut down:

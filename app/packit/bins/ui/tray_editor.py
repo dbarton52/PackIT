@@ -87,6 +87,11 @@ class TrayCanvas(QWidget):
         p.setPen(QPen(QColor("#8b968f"), 1, Qt.DashLine))
         p.setBrush(QColor("#f9f6ee"))
         p.drawRoundedRect(inner, max(0, R - ins * s), max(0, R - ins * s))
+        if TT.has_rim(b):
+            p.setPen(QPen(QColor("#8b968f"), 1))
+            p.setBrush(QColor("#d9cfb8"))
+            for r in TT.rib_rects(doc, b, TT.rim_ribs(doc, b)):
+                p.drawRect(QRectF(self.to(r[0], r[3]), self.to(r[2], r[1])))
         pitch = TT.cell_pitch(b)
         if pitch:
             p.setPen(QPen(QColor(120, 110, 150, 60), 1))
@@ -1103,6 +1108,18 @@ class TrayEditor(QDialog):
             hw.currentIndexChanged.connect(
                 lambda _=0: (b["tray"].update(holderWalls=hw.currentData()), self._changed()))
             sec.add("Outer walls", hw)
+            if TT.has_rim(b):
+                rt = LenEdit(doc, st.get("rimT"), placeholder_mm=round(TT.rim_thickness(doc, b), 1))
+                rt.setToolTip(TT.RIM_T_TIP)
+                rt.committed.connect(edit(lambda v: b["tray"].update(rimT=v or None)))
+                sec.add("Rim thickness", rt)
+                rb = QCheckBox("Ribs inside the rim")
+                rb.setToolTip(TT.RIBS_TIP)
+                rb.setChecked(st.get("ribs") is not False)
+                rb.toggled.connect(lambda on: (b["tray"].update(ribs=bool(on)), self._changed()))
+                sec.add(None, rb)
+                if TT.ribs_text(doc, b):
+                    sec.note(TT.ribs_text(doc, b))
         if wm is not None and st["walls"] == "custom":
             wh = LenEdit(doc, st.get("wallH"), placeholder_mm=TT.height(doc, b))
             wh.committed.connect(edit(lambda v: b["tray"].update(wallH=v)))

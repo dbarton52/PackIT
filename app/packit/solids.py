@@ -338,18 +338,30 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         cuts = []
         if geo == "shaped":
             from . import shaped
-            top = H
+            from .bins import tooltray as TT
+            top, inset, ribs = H, None, []
             if shaped.stacks(p):
                 # a rim round the holder, tall enough to clear the tools, so another holder or bin sits on it
                 gf = doc.gf_on()
                 top = max(fl + 1.0, H - shaped.rise(p, gf))
-                ins = shaped.rim_inset(p)
-                r = max(0.5, (GF_BIN_R if gf else 2.0) - ins)
-                cuts.append(prism(cs_poly(PL.rounded_rect(ins, ins, uw - 2 * ins, ud - 2 * ins, r, 6)), top - 0.01,
-                                  H + 1))
+                ins = shaped.rim_inset(p, uw, ud)
+                inset = (max(0.05, ins - ox), max(0.05, ins - oy))
+
+                def inside(i, z0):
+                    r = max(0.5, (GF_BIN_R if gf else 2.0) - i)
+                    return prism(cs_poly(PL.rounded_rect(i, i, uw - 2 * i, ud - 2 * i, r, 6)), z0, H + 1)
+                cuts.append(inside(ins, top - 0.01))
+                full = H - (M.GF_LIP + 1.0 if gf else 1.0)      # what stacks on it reaches down to here
+                lip_ins = TT.RIM_T + 0.05
+                if gf and ins > lip_ins and full > top:
+                    cuts.append(inside(lip_ins, full))          # the lip keeps its shape on a thicker rim
+                plan = doc.split_plan(h) or {"xs": [], "ys": []}
+                turned = h.get("rot", 0) % 180
+                ribs = shaped.rib_solids(p, uw, ud, top, full, plan["ys"] if turned else plan["xs"],
+                                         plan["xs"] if turned else [ud - v for v in plan["ys"]])
                 if gf and H - top > M.GF_LIP + 1.0:
                     cuts.append(gf_lip_cut(uw, ud, H))
-            cav = shaped.cavity(p, top, fl)
+            cav = shaped.cavity(p, top, fl, inset)
             if cav is not None:
                 cuts.append(cav.translate((ox, oy, 0)))
         elif geo in ("cup", "gfbin"):
@@ -383,6 +395,8 @@ def holder_solid(doc, h, sockets=(), pockets=(), feet=()):
         cu = union(cuts)
         if cu is not None:
             solid = solid - cu
+        if geo == "shaped" and ribs:
+            solid = union([solid] + ribs)
         if geo in ("cup", "gfbin") and (p.get("tab") or p.get("scoop")):
             ex = bin_extras(p, g, ox, oy, H, fl, geo)
             if foot_cs is not None and ex:

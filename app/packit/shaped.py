@@ -9,7 +9,8 @@ A shaped holder's parameters (h["p"]):
                  x, y is the tool's centre from the holder's front-left corner, y towards the back
   p["shapes"] = {ref: tool shape}, copies of the library tools, so a layout opens the same on any computer
   p["tray"]   = tray settings (bins.tooltray.TRAY_DEFAULTS; "tops", "protrude", the finger channel and the
-                 shared cord bay matter here), and "holderWalls": "flush" (the default: the tools stick up and
+                 shared cord bay matter here), "rimT" and "ribs" (the stacking rim's thickness and
+                 ribs, see bins.tooltray), and "holderWalls": "flush" (the default: the tools stick up and
                  the box lid closes over them) or "stack" (a rim round the holder tall enough to clear the
                  tools, so another holder or bin can sit on top; on a Gridfinity plate it has a stacking lip)
   p["w"], p["d"] = the holder's size
@@ -86,10 +87,43 @@ def tools_up(p):
     return max([TT.tool_up(d, b, t) for t in b["tools"] if TT.shape(d, t["ref"])] or [0.0])
 
 
-def rim_inset(p):
-    """How thick a stacking holder's rim is (mm in from its outside edge)."""
-    d, b = pseudo(p)
-    return TT.inner_inset(d, b)
+def printed(p, w=None, d=None):
+    """pseudo(p) at the size the holder prints, which the plate may have rounded up, with the pockets centred."""
+    doc, b = pseudo(p)
+    if w is not None:
+        TT.resize(b, w, d)
+    return doc, b
+
+
+def rim_inset(p, w=None, d=None):
+    """How thick a stacking holder's rim is (mm in from its outside edge). w, d: the size it prints."""
+    doc, b = printed(p, w, d)
+    return TT.inner_inset(doc, b)
+
+
+def rib_solids(p, w, d, top, rib_top, avoid_x=(), avoid_y=()):
+    """The ribs inside a stacking holder's rim, in the holder's plan frame (y down): each stands on the pockets'
+    top surface (z = top) and narrows up to rib_top, so it prints without supports. See tooltray.rim_ribs."""
+    import manifold3d as m3d
+    doc, b = printed(p, w, d)
+    if rib_top - top < 5.0:
+        return []
+    tip = 1.2                   # how far a rib still reaches in at its top
+    out = []
+    ribs = TT.rim_ribs(doc, b, avoid_x, avoid_y)
+    for r, (x0, y0, x1, y1) in zip(ribs, TT.rib_rects(doc, b, ribs)):
+        foot, head = [x0, y0, x1, y1], [x0, y0, x1, y1]
+        # which side is the rim's: go a little into it, and pull the other side back at the top
+        k = {"left": 0, "front": 1, "right": 2, "back": 3}[r["wall"]]
+        out_ = -0.5 if k < 2 else 0.5
+        far = (k + 2) % 4
+        head[far] = head[k] + (tip if k < 2 else -tip)
+        foot[k] += out_
+        head[k] += out_
+        pts = [(x, y, z) for q, z in ((foot, top - 0.5), (foot, top), (head, rib_top))
+               for x in (q[0], q[2]) for y in (q[1], q[3])]
+        out.append(m3d.Manifold.hull_points(pts).mirror((0, 1, 0)).translate((0, float(d), 0)))
+    return out
 
 
 def rise(p, gf=False):
@@ -98,7 +132,8 @@ def rise(p, gf=False):
     if not stacks(p):
         return 0.0
     from .model import GF_LIP
-    return tools_up(p) + TT.TOP_ROOM + (GF_LIP if gf else 0.0)
+    d, b = pseudo(p)
+    return TT.rim_rise(d, b) + (GF_LIP if gf else 0.0)
 
 
 def needed_height(p, floor, gf=False):
@@ -158,10 +193,11 @@ def problems(p):
         return ["Couldn't check the pockets: %s" % e]
 
 
-def cavity(p, H, floor):
+def cavity(p, H, floor, inset=None):
     """The pockets as one solid in the holder's plan frame (y down), cut down from a top surface H above
     the holder's bottom with at least `floor` mm of material under them. None when it has no tools.
-    (For a stacking holder H is the pockets' surface, below the rim; see solids.holder_solid.)"""
+    (For a stacking holder H is the pockets' surface, below the rim; see solids.holder_solid.)
+    inset: (x, y) to keep clear inside p's own edges, when the holder prints bigger than p."""
     import manifold3d as m3d
     from .bins import geometry as G
     d, b = pseudo(p)
@@ -181,9 +217,8 @@ def cavity(p, H, floor):
         return None
     cav = m3d.Manifold.batch_boolean(cuts, m3d.OpType.Add)
     # keep a rim round the outside, then turn bin coordinates (y to the back) into the plan's (y down)
-    inset = TT.inner_inset(d, b)
-    keep = m3d.Manifold.cube((max(1.0, p["w"] - 2 * inset), max(1.0, p["d"] - 2 * inset), H + 2)).translate(
-        (inset, inset, -1))
+    ix, iy = inset or (TT.inner_inset(d, b),) * 2
+    keep = m3d.Manifold.cube((max(1.0, p["w"] - 2 * ix), max(1.0, p["d"] - 2 * iy), H + 2)).translate((ix, iy, -1))
     cav = cav ^ keep
     return cav.mirror((0, 1, 0)).translate((0, float(p["d"]), 0))
 
